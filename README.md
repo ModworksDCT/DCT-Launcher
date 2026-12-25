@@ -76,7 +76,7 @@ Modders describe them in `mod.json`: see [Settings for players](https://github.c
 - Nothing is changed while the game runs.
 - Downloads come from GitHub and are only used if their SHA-256 checksum matches.
 - Mods that change game code stay off until you allow them. Your saves are backed up first.
-- The only connections are to GitHub, plus those of the Microsoft WebView2 component that draws the window.
+- The launcher connects to GitHub for mods and launcher updates, and to the Steam Store for game news. Microsoft WebView2 draws the window and may make its own connections.
 
 ## Build
 

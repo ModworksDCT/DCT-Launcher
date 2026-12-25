@@ -372,7 +372,7 @@ public sealed partial class ModFolder(Env env, Game game)
 
     /// <summary>Installs or updates a mod. config.json, the mod's place in the order and on/off are kept.</summary>
     /// <param name="expectedId">The id the player chose. A ZIP with another mod inside is refused.</param>
-    public Mod Install(string zipFile, string? expectedId = null)
+    public Mod Install(string zipFile, string? expectedId = null, bool enableNew = true)
     {
         env.RequireGameClosed();
         var info = Inspect(zipFile);
@@ -405,13 +405,13 @@ public sealed partial class ModFolder(Env env, Game game)
                 if (File.Exists(config)) File.Copy(config, Path.Combine(staging, "config.json"), true);
                 Util.CopyDir(target, Util.UniqueDir(env.RemovedDir, $"{old.Folder}-{Util.Stamp()}"));
             }
-            return Put(staging, target, old, info.Id, info.ChangesCode, info.InSaves);
+            return Put(staging, target, old, info.Id, info.ChangesCode, info.InSaves, enableNew);
         }
         catch (InvalidDataException) { throw new UserError(T("This ZIP is damaged. Nothing was installed.")); }
         finally { if (Directory.Exists(staging)) Directory.Delete(staging, true); }
     }
 
-    Mod Put(string staging, string target, Mod? old, string id, bool changesCode, bool inSaves)
+    Mod Put(string staging, string target, Mod? old, string id, bool changesCode, bool inSaves, bool enableNew = true)
     {
         Util.SwapDir(staging, target);
         // Windows can give a new folder the time of the old one. The report compares it with the last game.
@@ -422,7 +422,7 @@ public sealed partial class ModFolder(Env env, Game game)
         {
             var order = new LoadOrder(game.Mods);
             // Turning a mod with parts or buildables off would take them out of the save, so it stays on without its patches.
-            order.Set(id, !changesCode || (old is { On: true, InSaves: true } && inSaves));
+            order.Set(id, old == null ? enableNew && !changesCode : old.On && old.InSaves && inSaves);
             order.Save();
         }
         return Get(id);

@@ -21,13 +21,14 @@ sealed class MainForm : Form
         _env = env;
         _bridge = new Bridge(env, gamePath, sourcesFile, args, this, Send);
         Text = "ModRack Launcher";
-        BackColor = Color.FromArgb(0x1b, 0x22, 0x28);
+        BackColor = Color.FromArgb(0x24, 0x24, 0x26);
         Icon = new Icon(typeof(MainForm).Assembly.GetManifestResourceStream("app.ico")!);
         AutoScaleMode = AutoScaleMode.Dpi;
         ClientSize = new Size(1280, 860);
         MinimumSize = new Size(480, 560);
         StartPosition = FormStartPosition.CenterScreen;
         Controls.Add(_web);
+        SizeChanged += (_, _) => Send(new { ev = "window", maximized = WindowState == FormWindowState.Maximized });
         Load += async (_, _) =>
         {
             try { await Start(); }
@@ -45,7 +46,55 @@ sealed class MainForm : Form
         };
     }
 
-    static WebView2 NewWeb() => new() { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.FromArgb(0x1b, 0x22, 0x28) };
+    [DllImport("user32.dll")]
+    static extern int GetSystemMetricsForDpi(int index, uint dpi);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    static extern bool IsZoomed(nint window);
+
+    [DllImport("user32.dll")]
+    static extern nint SendMessageW(nint window, uint message, nint wParam, nint lParam);
+
+    protected override void WndProc(ref Message message)
+    {
+        const int calculateClient = 0x0083;
+        if (message.Msg == calculateClient && message.WParam != 0 && message.LParam != 0)
+        {
+            // Keep WS_CAPTION for the system transitions, but skip the default caption
+            // calculation. The first RECT in NCCALCSIZE_PARAMS is the proposed client area.
+            const int sizeFrameX = 32, sizeFrameY = 33, paddedBorder = 92;
+            var dpi = (uint)DeviceDpi;
+            var pad = GetSystemMetricsForDpi(paddedBorder, dpi);
+            var x = GetSystemMetricsForDpi(sizeFrameX, dpi) + pad;
+            var y = GetSystemMetricsForDpi(sizeFrameY, dpi) + pad;
+            var rect = Marshal.PtrToStructure<NativeRect>(message.LParam);
+            // A maximized window extends beyond its monitor by the invisible sizing border.
+            var top = IsZoomed(message.HWnd) ? y : 0;
+            rect.Left += x;
+            rect.Top += top;
+            rect.Right -= x;
+            rect.Bottom -= y;
+            Marshal.StructureToPtr(rect, message.LParam, false);
+            message.Result = 0;
+            return;
+        }
+        base.WndProc(ref message);
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct NativeRect { public int Left, Top, Right, Bottom; }
+
+    internal bool IsMaximized => WindowState == FormWindowState.Maximized;
+
+    const uint SystemCommand = 0x0112;
+    const int CommandMinimize = 0xF020, CommandMaximize = 0xF030, CommandRestore = 0xF120;
+
+    internal void Minimize() => SendMessageW(Handle, SystemCommand, CommandMinimize, 0);
+
+    internal void ToggleMaximized() => SendMessageW(Handle, SystemCommand, IsMaximized ? CommandRestore : CommandMaximize, 0);
+
+    static WebView2 NewWeb() => new() { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.FromArgb(0x24, 0x24, 0x26) };
 
     /// <summary>
     /// After a quick close and reopen, the old browser process may still hold its folder for a moment.
@@ -83,6 +132,7 @@ sealed class MainForm : Form
         core.Settings.IsStatusBarEnabled = false;
         core.Settings.IsGeneralAutofillEnabled = false;
         core.Settings.IsPasswordAutosaveEnabled = false;
+        core.Settings.IsNonClientRegionSupportEnabled = true;
 
         // The page only ever comes from inside the exe.
         core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);
@@ -96,6 +146,7 @@ sealed class MainForm : Form
             var files = e.AdditionalObjects?.OfType<CoreWebView2File>().Select(f => f.Path).ToList() ?? [];
             _ = _bridge.Handle(e.WebMessageAsJson, files);
         };
+        core.NavigationCompleted += (_, _) => Send(new { ev = "window", maximized = IsMaximized });
         core.Navigate(Origin + "index.html");
     }
 
@@ -107,7 +158,7 @@ sealed class MainForm : Form
         var type = Path.GetExtension(name) switch
         {
             ".html" => "text/html; charset=utf-8", ".css" => "text/css; charset=utf-8", ".js" => "text/javascript; charset=utf-8",
-            ".svg" => "image/svg+xml", ".woff2" => "font/woff2", _ => "application/octet-stream",
+            ".svg" => "image/svg+xml", ".webp" => "image/webp", ".woff2" => "font/woff2", _ => "application/octet-stream",
         };
         return browser.CreateWebResourceResponse(data, 200, "OK", $"Content-Type: {type}\r\nContent-Security-Policy: {Csp}");
     }

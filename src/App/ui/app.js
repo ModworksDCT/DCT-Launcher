@@ -22,9 +22,11 @@ const SORTS = [["downloads", T("Most downloaded")], ["newest", T("Newest")], ["n
 
 const $ = (id) => document.getElementById(id);
 // queue: changes the player collected. on: id -> wanted state, order: all ids in the wanted order, or null.
-const ui = { tab: "mods", sel: null, filter: "all", query: "", sort: "downloads", had: [], set: null, step: -1, busy: false, queue: { on: {}, order: null } };
+const ui = { tab: "home", sidebarOpen: false, profileBrowse: false, sel: null, filter: "all", query: "", sort: "downloads", had: [], set: null, step: -1, busy: false, queue: { on: {}, order: null } };
 const wide = matchMedia("(min-width:1101px)");
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
 let S = null;
+let maximized = false;
 
 // Talking to the app ------------------------------------------------------------
 let nextId = 1;
@@ -38,6 +40,7 @@ function call(cmd, args = {}, files) {
   });
 }
 chrome.webview.addEventListener("message", ({ data: m }) => {
+  if (m.ev === "window") { maximized = m.maximized; syncWindowControl(); return; }
   if (m.ev === "step") { ui.step = m.step; render(); return; }
   if (m.ev === "say") { say(m.text, m.bad); return; }
   const w = waiting.get(m.id);
@@ -60,6 +63,7 @@ function speak(language) {
 async function load(refresh = false) {
   S = await call("state", { refresh });
   tidyQueue(); render();
+  if (ui.tab === "home") loadNews();
   await loadSettings();
   if (S.updated) say(t("ModRack Launcher was updated to {0}", S.version));
 }
@@ -72,8 +76,9 @@ async function act(work, done) {
     const text = typeof done === "function" ? done(result) : done;
     if (text) say(text);
   } catch (e) { say(e.message, true); }
-  ui.busy = false;
-  try { await load(); } catch (e) { render(); say(e.message, true); }
+  try { await load(); }
+  catch (e) { say(e.message, true); }
+  finally { ui.busy = false; render(); }
 }
 
 // Small DOM helper. Text always goes in as text, never as HTML.
@@ -259,6 +264,13 @@ async function withNeeds(args, what, cmd) {
       h("button.alt", { type: "button", onclick: close }, t("Cancel"))));
 }
 function installNow(cmd, args, what) {
+  if (cmd === "installProfile") {
+    const profile = profileEntries().find((p) => p.id === args.profile);
+    return act(() => call(cmd, args), ({ ask }) => [
+      t("{0} added to {1}", nameOf(what), profile?.name ?? ""),
+      ask.length && t("Allow code patches to use these mods: {0}", ask.join(", ")),
+    ].filter(Boolean).join(". "));
+  }
   const had = S.mods.some((m) => m.id === what.id);
   act(() => call(cmd, args), ({ mod: m, deps }) => [
     m.partial ? t("{0} updated. Its code patches are off until you allow them again.", nameOf(what)) : m.on ? had ? t("{0} updated", nameOf(what)) : t("{0} installed and turned on", nameOf(what)) : t("{0} installed. Turn it on under My mods.", nameOf(what)),
@@ -308,11 +320,8 @@ function updateAll(list) {
 }
 function play() {
   if (ui.busy || S.running) return;
-  settleQueue(async () => {
-    const r = await run("play");
-    if (r === false) return;
-    say([r.saved && t("Saves backed up for today."), t("Starting DataCenter Tycoon through Steam"), r.close && t("The launcher closes now.")].filter(Boolean).join(" "));
-  });
+  settleQueue(() => act(() => call("play"), (r) =>
+    [r.saved && t("Saves backed up for today."), t("Starting DataCenter Tycoon through Steam"), r.close && t("The launcher closes now.")].filter(Boolean).join(" ")));
 }
 
 // Mod settings. Only allowed values can be chosen here, and the app checks them again.
@@ -380,7 +389,12 @@ async function updateLauncher() {
   try { await call("updateLauncher"); }
   catch (e) { ui.busy = ui.updating = false; render(); say(e.message, true); }
 }
-const setup = () => { if (ui.busy) return; ui.step = 0; act(() => call("setup").finally(() => { ui.step = -1; }), t("Mod support is installed")); };
+async function setup() {
+  if (ui.busy) return;
+  ui.step = 0;
+  await act(() => call("setup").finally(() => { ui.step = -1; }), t("Mod support is installed"));
+  if (ui.tab === "setup" && readyToInstall()) go("home");
+}
 const resetAll = () => ask(t("Remove all mods and tools?"), [
   t("This takes all mods, the DCT ModKit and UE4SS out of the game in one step, also those you installed without this launcher. After that, the game runs as it did before mods."),
   ...savesLose(S.mods.filter((m) => m.on)),
@@ -401,20 +415,31 @@ const removeSupport = () => ask(t("Remove mod support?"), [
 // Profiles -----------------------------------------------------------------------
 const profileNow = () => S.profiles?.all?.find((p) => p.id === S.profiles.active);
 const namesOf = (ids) => ids.map((id) => nameOf(S.mods.find((m) => m.id === id) ?? { id })).join(", ");
-const profileDone = (r) => [r.saved ? t("Profile {0} is active. Saves backed up.", r.name) : t("Profile {0} is active.", r.name), r.ask.length && t("Allow code patches again: {0}", namesOf(r.ask))].filter(Boolean).join(" ");
-function useProfile(id) {
-  if (id === S.profiles.active) return;
+const profileDone = (r) => [r.saved && t("Saves backed up"), r.ask.length && t("Allow code patches again: {0}", namesOf(r.ask))].filter(Boolean).join(". ");
+function useProfile(id, selected = () => go("mods")) {
+  if (id === activeProfile()) return selected();
+  if (locked() || !readyToInstall()) return;
   settleQueue(() => {
-    const p = S.profiles.all.find((x) => x.id === id), go = () => act(() => call("profileUse", { profile: id }), profileDone);
-    if (p.losesParts.length === 0) return go();
-    const lost = p.losesParts.map((x) => S.mods.find((m) => m.id === x)).filter(Boolean), of = (k) => namesOf(lost.filter((m) => m[k]).map((m) => m.id));
-    ask(t("Switch to {0}?", p.name), [
-      t("These mods go off: {0}.", namesOf(p.losesParts)),
-      lost.some((m) => m.hasParts) && t("Without {0}, a save loads their hardware parts as the normal parts they are based on.", of("hasParts")),
-      lost.some((m) => m.hasBuildables) && t("Without {0}, a save loses their placed buildables, together with their cables.", of("hasBuildables")),
-      t("When the game saves after that, the change is permanent. Switching back does not bring them back, only a backup does.")],
-    t("Back up saves and switch"), t("Stay here"), go);
+    const p = S.profiles.all.find((x) => x.id === id);
+    if (!p) return;
+    const switchTo = async () => {
+      await act(() => call("profileUse", { profile: id }), profileDone);
+      if (S.profiles?.active === id) selected();
+    };
+    if (p.losesParts.length === 0) return switchTo();
+    ask(t("Switch to {0}?", p.name), profileSwitchWarnings(p),
+    t("Back up saves and switch"), t("Stay here"), switchTo);
   });
+}
+function profileSwitchWarnings(p) {
+  if (!p?.losesParts?.length) return [];
+  const lost = p.losesParts.map((x) => S.mods.find((m) => m.id === x)).filter(Boolean), of = (key) => namesOf(lost.filter((m) => m[key]).map((m) => m.id));
+  return [
+    t("These mods go off: {0}.", namesOf(p.losesParts)),
+    lost.some((m) => m.hasParts) && t("Without {0}, a save loads their hardware parts as the normal parts they are based on.", of("hasParts")),
+    lost.some((m) => m.hasBuildables) && t("Without {0}, a save loses their placed buildables, together with their cables.", of("hasBuildables")),
+    t("When the game saves after that, the change is permanent. Switching back does not bring them back, only a backup does."),
+  ];
 }
 // A dialog with a name. The app checks the name, and a mistake is shown here so that nothing typed is lost.
 function nameDialog(title, value, yes, send, done, ...more) {
@@ -429,63 +454,121 @@ function nameDialog(title, value, yes, send, done, ...more) {
     close(); say(done(result));
     load().catch((x) => say(x.message, true));
   } }, h("label", {}, t("Name"), box), error, more, h("div.row", {}, ok, h("button.alt", { type: "button", onclick: close }, t("Cancel")))));
+  box.focus();
   box.select();
 }
 function newProfile() {
-  settleQueue(() => {
-    let allOff = false;
-    const parts = S.mods.some((m) => m.on && m.inSaves) && h("p", { hidden: true }, ...savesLose(S.mods.filter((m) => m.on)).filter(Boolean).map((x) => x + " "), t("Your saves are backed up first."));
-    const kinds = [[false, t("My current mods"), t("The same mods, order and settings as now")], [true, t("All mods off"), t("Turn on only what you want")]].map(([value, label, hint]) =>
-      h("button.kind", { type: "button", "aria-pressed": String(!value), onclick: () => {
-        allOff = value;
-        kinds.forEach((k, i) => k.setAttribute("aria-pressed", String((i === 1) === value)));
-        if (parts) parts.hidden = !value;
-      } }, h("b", {}, label), h("span", {}, hint)));
-    nameDialog(t("New profile"), "", t("Create profile"), (name) => call("profileNew", { name, allOff }), profileDone,
-      h("b", {}, t("Start with")), kinds, parts,
-      h("p", {}, t("A profile remembers which mods are on, their order and their settings. Changes always belong to the profile you are using.") + (profileNow() ? "" : " " + t("What you use now is kept as the profile {0}.", t("Default")))),
-      h("p", {}, t("Your saves are the same in all profiles.")));
-  });
+  const parts = S.mods.some((m) => m.on && m.inSaves) && h("p", {}, ...savesLose(S.mods.filter((m) => m.on)).filter(Boolean).map((x) => x + " "), t("Your saves are backed up first."));
+  nameDialog(t("New profile"), "", t("Create profile"), (name) => call("profileNew", { name, allOff: true }), profileDone,
+    h("p", {}, t("All mods off") + " · " + t("Turn on only what you want")), parts,
+    !profileNow() && h("p", {}, t("What you use now is kept as the profile {0}.", t("Default"))),
+    h("p", {}, t("Your saves are the same in all profiles.")));
 }
-function manageProfiles() {
-  dialog(false, t("Profiles"), S.profiles.all.map((p) => h("div.set", {}, h("div", {}, h("h3", {}, p.name), h("p", {}, modsOn(p.on))),
-    p.id === S.profiles.active && h("span.tag.ok", {}, t("In use")),
-    h("button.alt", { type: "button", "aria-label": t("Rename {0}", p.name), onclick: () => nameDialog(t("Rename {0}", p.name), p.name, t("Save name"), (name) => call("profileRename", { profile: p.id, name }), (name) => t("Profile renamed to {0}", name)) }, t("Rename")),
-    p.id !== S.profiles.active && h("button.alt.bad", { type: "button", "aria-label": t("Delete {0}", p.name), onclick: () => ask(t("Delete {0}?", p.name), [t("Only this choice of mods and its settings are deleted. Your mods and saves stay.")],
-      t("Delete profile"), t("Cancel"), () => act(() => call("profileDelete", { profile: p.id }), t("Profile {0} deleted", p.name))) }, t("Delete")))),
-  h("div.row", {}, h("button.btn", { type: "button", autofocus: true, onclick: close }, t("Close"))));
+function profileEntries() {
+  return S.profiles?.all ?? [{ id: "1", name: t("Default") }];
 }
-async function shareProfile() {
-  const p = profileNow();
+const profileTone = (index) => "profile-tone-" + (Math.max(0, index) % 3);
+const activeProfile = () => S.profiles?.active ?? "1";
+const readyToInstall = () => !!S.game && S.ue4ss?.state === "ok" && S.modkit?.state === "ok";
+function profileOptions() {
+  if (locked()) return;
+  settleQueue(() => profilePage(t("Add profile"), h("div.profile-options", {},
+    [[t("Create new"), t("All mods off"), icons.plus, newProfile],
+     [t("Duplicate launch profile"), t("Copy its mods, load order and settings"), icons.copy, duplicateProfile],
+     [t("Import from code"), t("Use a shared profile code"), icons.code, addCode]].map(([title, info, icon, open]) =>
+      h("button.profile-option", { type: "button", onclick: open }, lineIcon(icon),
+        h("span", {}, h("b", {}, title), h("small", {}, info)), lineIcon(icons.next))))));
+}
+function profilePage(title, body, slide = false) {
+  const d = $("dialog"), previous = d.querySelector(".profile-page");
+  const page = h("div.profile-page", {}, h("div.profile-heading", {}, h("h2", {}, title),
+    h("button.window-button", { type: "button", "aria-label": t("Close"), onclick: () => { if (!ui.busy) close(); } }, lineIcon(icons.close))), body);
+  const show = () => {
+    d.className = "profile-wizard";
+    d.setAttribute("aria-label", title);
+    fill(d, page);
+    d.scrollTop = 0;
+    if (!d.open) d.showModal();
+    (page.querySelector("[autofocus]") ?? page.querySelector(".profile-option"))?.focus({ preventScroll: true });
+  };
+  if (!slide || !previous || reducedMotion.matches) { show(); return; }
+  if (previous.inert) return;
+  previous.inert = true;
+  previous.animate([{ transform: "translateX(0)" }, { transform: "translateX(-32px)", opacity: 0 }], { duration: 120, easing: "ease-in", fill: "forwards" }).onfinish = () => {
+    if (!d.open || !previous.isConnected) return;
+    show();
+    page.animate([{ transform: "translateX(32px)", opacity: 0 }, { transform: "translateX(0)", opacity: 1 }], { duration: 180, easing: "ease-out" });
+  };
+}
+function duplicateProfile() {
+  const active = profileNow()?.id ?? "1";
+  const source = h("select", { autofocus: true }, profileEntries().map((p) => h("option", { value: p.id, selected: p.id === active }, p.name)));
+  const name = h("input", { type: "text", required: true, maxlength: 40, spellcheck: "false" });
+  profilePage(t("Duplicate launch profile"), profileForm(t("Duplicate"), name,
+    h("label", {}, t("Source profile"), source), h("label", {}, t("Name"), name),
+    () => call("profileDuplicate", { profile: source.value, name: name.value }),
+    async (name) => { close(); say(t("Profile {0} duplicated", name)); await load(); }), true);
+}
+function renameProfile(p) {
+  nameDialog(t("Rename {0}", p.name), p.name, t("Save name"), (name) => call("profileRename", { profile: p.id, name }), (name) => t("Profile renamed to {0}", name));
+}
+function deleteProfile(p) {
+  if (locked() || profileEntries().length < 2) return;
+  const current = p.id === activeProfile();
+  const remove = () => {
+    const fallback = current && profileEntries().find((other) => other.id !== p.id);
+    ask(t("Delete {0}?", p.name), [
+      t("Only this choice of mods and its settings are deleted. Your mods and saves stay."),
+      fallback && t("{0} will open after deletion.", fallback.name),
+      ...profileSwitchWarnings(fallback),
+    ], t("Delete profile"), t("Cancel"), async () => {
+      await act(() => call("profileDelete", { profile: p.id, replacement: fallback?.id ?? "" }), (result) =>
+        [t("Profile {0} deleted", p.name), result?.ask?.length && t("Allow code patches again: {0}", namesOf(result.ask))].filter(Boolean).join(". "));
+      if (current && fallback?.id === activeProfile() && ui.tab === "mods") go("mods");
+    });
+  };
+  if (current) settleQueue(remove); else remove();
+}
+async function shareProfile(p) {
   let code;
-  try { code = await call("profileCode", { profile: p?.id ?? "" }); } catch (e) { return say(e.message, true); }
+  try { code = await call("profileCode", { profile: p.id }); } catch (e) { return say(e.message, true); }
   const box = h("textarea", { readonly: true, "aria-label": t("Profile code"), spellcheck: "false" }, code);
-  dialog(false, p ? t("Share {0}", p.name) : t("Share your mods"),
-    h("p", {}, t("The code is copied. Others paste it under Add a code to get the same mods, order and settings.")),
+  dialog(false, t("Share {0}", p.name),
+    h("p", {}, t("The code is copied. Use Import from code to load it.")),
     box, h("p.dim.small", {}, t("It holds mod names, versions and settings, nothing else about you or your PC.")),
     h("div.row", {}, h("button.btn", { type: "button", autofocus: true, onclick: close }, t("Close"))));
   box.select();
 }
 function addCode() {
-  settleQueue(() => {
-    const box = h("textarea", { "aria-label": t("Profile code"), spellcheck: "false", autofocus: true, placeholder: "MRL1-…", "aria-describedby": "codeerror", oninput: () => { error.textContent = ""; } });
-    const error = h("p.bad", { id: "codeerror", role: "alert" }), ok = h("button.go", { type: "submit" }, t("Add profile"));
-    dialog(false, t("Add a profile code"), h("form", { onsubmit: async (e) => {
-      e.preventDefault();
-      if (ui.busy) return;
-      ui.busy = ok.disabled = true;
-      let r;
-      try { r = await call("profileImport", { code: box.value }); } catch (x) { error.textContent = x.message; box.focus(); return; } finally { ui.busy = ok.disabled = false; }
+  const box = h("textarea", { spellcheck: "false", autofocus: true, required: true, placeholder: "MRL1-…" });
+  profilePage(t("Import from code"), profileForm(t("Import from code"), box,
+    h("p", {}, t("Paste a code someone shared. It becomes a new profile, so your own mods stay as they are.")),
+    h("label", {}, t("Profile code"), box), () => call("profileImport", { code: box.value }), async (r) => {
       await load().catch((x) => say(x.message, true));
       if (r.missing.length === 0) { close(); return say(profileDone(r)); }
-      missingDialog(r);
-    } }, h("p", {}, t("Paste a code someone shared. It becomes a new profile, so your own mods stay as they are.")), box, error,
-    h("div.row", {}, ok, h("button.alt", { type: "button", onclick: close }, t("Cancel")))));
-  });
+      if ($("dialog").open) missingDialog(r);
+    }), true);
+}
+function profileForm(label, input, hint, field, send, done) {
+  const error = h("p.bad", { id: "profile-error", role: "alert" });
+  const ok = h("button.go", { type: "submit" }, label);
+  const back = h("button.alt", { type: "button", onclick: profileOptions }, t("Back"));
+  input.setAttribute("aria-describedby", error.id);
+  input.addEventListener("input", () => { error.textContent = ""; });
+  return h("form", { onsubmit: async (e) => {
+    e.preventDefault();
+    if (locked()) return;
+    ui.busy = ok.disabled = back.disabled = true;
+    let result;
+    try { result = await send(); }
+    catch (x) { error.textContent = x.message; input.focus(); return; }
+    finally { ui.busy = ok.disabled = back.disabled = false; }
+    await done(result).catch((x) => say(x.message, true));
+  } }, hint, field, error, h("div.row", {}, back, ok));
 }
 function missingDialog(r) {
   const get = r.missing.map((x) => S.store.find((s) => s.id === x.id)).filter(Boolean), gone = r.missing.filter((x) => !S.store.some((s) => s.id === x.id));
-  dialog(false, t("Profile {0} is active.", r.name),
+  dialog(false, r.name,
     h("p", {}, t("Some mods of this profile are not installed:")),
     h("ul", {}, r.missing.map((x) => h("li", {}, nameOf(S.store.find((s) => s.id === x.id) ?? { id: x.id }) + (x.version ? " " + x.version : "") + (get.some((s) => s.id === x.id) ? "" : " · " + t("not on the list"))))),
     get.some((s) => s.community) && h("p", {}, t("Community mods can run their own code on your PC when the game starts. Only install mods from people you trust.")),
@@ -557,7 +640,7 @@ function bars(id) {
   return b && h("div.cmp", {}, h("span.lab", {}, t(b[0])), h("i", { width: b[1] + "%" }), h("span", {}, t(b[2])), h("i.new", { width: b[3] + "%" }), h("b", {}, t(b[4])));
 }
 function pick(id) {
-  ui.sel = ui.sel === id && !wide.matches ? null : id;
+  ui.sel = ui.sel === id && (ui.tab === "mods" || !wide.matches) ? null : id;
   render(); loadSettings();
 }
 const head = (title, text, ...controls) => h("div.head", {}, h("div", {}, h("h1", {}, title), text && h("p", {}, text)), controls);
@@ -565,24 +648,23 @@ const matches = (m) => (nameOf(m) + " " + descOf(m) + " " + (m.author ?? "") + "
 const onQuery = (e) => { ui.query = e.target.value; render(); };
 const showAll = () => h("div.empty", {}, h("p", {}, t("No mod matches.")), h("button.link", { type: "button", onclick: () => { ui.query = ""; ui.filter = "all"; render(); } }, t("Show all")));
 // The rack and the details of the chosen unit. With little room the details sit below the rack.
-function rackWith(units, chosen, details) {
+function rackWith(units, chosen, details, rack = "div.rack") {
   const panel = chosen && h("section.detail", { "aria-label": t("Details about {0}", nameOf(chosen)), "data-scroll": chosen.id }, details(chosen));
-  return h("div.split", {}, h("div.rack", {}, h("div.rail", { "aria-hidden": "true" }), h("ol.units", {}, units), h("div.rail", { "aria-hidden": "true" })), panel);
+  return h("div.split", {}, h(rack, {}, h("div.rail", { "aria-hidden": "true" }), h("ol.units", {}, units), h("div.rail", { "aria-hidden": "true" })), panel);
 }
 
 // My mods ------------------------------------------------------------------------
 function ledOf(m) {
   if (!isOn(m)) return "";
   if (m.problem || errorsOf(m)) return "bad";
-  return m.partial || updateOf(m) ? "warn" : "on";
+  return m.partial ? "warn" : "on";
 }
 function tagOf(m) {
-  const e = errorsOf(m), up = updateOf(m);
+  const e = errorsOf(m);
   if (waits(m)) return ["warn", isOn(m) ? t("On after you apply") : t("Off after you apply")];
   if (m.problem) return ["bad", t("Can't run")];
   if (e) return ["bad", countErrors(e)];
   if (m.partial) return ["warn", t("No code patches")];
-  if (up) return ["up", t("Update {0}", up.version)];
   if (storeOf(m)?.experimental) return ["grey", t("Experimental")];
   if (m.hasBuildables) return ["", t("Buildables")];
   if (m.hasParts) return ["", t("New parts")];
@@ -590,30 +672,72 @@ function tagOf(m) {
 }
 function pageMods() {
   const choose = btn("btn", t("Add a ZIP"), () => zip(call("pickZip")), { disabled: locked() });
-  if (S.mods.length === 0) return [head(t("My mods"), null, choose),
-    h("div.empty.rack", {}, h("h2", {}, t("You have no mods yet")), h("p", {}, t("Choose one from the list, or drop a ZIP anywhere in this window.")), btn("go", t("Get mods"), () => go("get")))];
+  const browse = btn("go", t("Find mods"), () => profileBrowser(true), { "data-k": "findMods" });
+  if (S.mods.length === 0) return [h("div.tools.mod-tools", {}, h("div.grow"), choose),
+    h("div.empty.rack.mod-empty", {},
+      h("div", {}, h("h2", {}, t("You have no mods yet")), h("p", {}, t("Choose one from the list, or drop a ZIP anywhere in this window."))),
+      browse)];
+  const add = h("div.mod-tools-add", {}, choose, browse);
   const order = shownMods(), ups = S.mods.map(updateOf).filter(Boolean);
   const shown = order.filter((m) => matches(m) && (ui.filter === "all" || (ui.filter === "on") === isOn(m)));
-  if (wide.matches && !S.mods.some((m) => m.id === ui.sel)) ui.sel = shown[0]?.id ?? null;
-  const chosen = S.mods.find((m) => m.id === ui.sel);
+  const chosen = shown.find((m) => m.id === ui.sel);
   const unit = (m) => {
     const sel = m.id === ui.sel, tag = tagOf(m), err = m.problem || (m.partial && t("Runs without code patches"));
-    return [h("li.unit" + (sel ? ".sel" : "") + (isOn(m) ? "" : ".off") + (waits(m) ? ".pending" : ""), {},
+    const on = isOn(m), pending = waits(m), update = updateOf(m);
+    return [h("li.unit" + (sel ? ".sel" : "") + (on ? "" : ".off") + (pending ? ".pending" : ""), {},
       h("span.slot", {}, String(order.indexOf(m) + 1).padStart(2, "0")),
       h("button.pick", { type: "button", "aria-pressed": wide.matches ? String(sel) : null, "aria-expanded": wide.matches ? null : String(sel), "data-k": "p" + m.id, onclick: () => pick(m.id) },
-        h("span.leds", {}, led(ledOf(m)), led(isOn(m) ? "half" : "dark")),
-        h("span.t", {}, h("b", {}, nameOf(m)), h(err ? "span.bad" : "span", {}, err || [m.author, m.version].filter(Boolean).join(", "))),
-        tag && h("span.tag" + (tag[0] ? "." + tag[0] : ""), {}, tag[1])),
-      !m.blocked && h("button.lever", { type: "button", "aria-pressed": String(isOn(m)), "aria-label": t("Use {0}", nameOf(m)), disabled: locked(), "data-k": "t" + m.id, onclick: () => toggle(m) }, h("i"))),
+        h("span.unit-info", {},
+          h("span.t", {}, h("b", {}, nameOf(m)),
+            h(err ? "span.bad" : "span", {}, err || [m.author, m.version].filter(Boolean).join(", "))),
+          tag && !pending && h("span.tag" + (tag[0] ? "." + tag[0] : ""), {}, tag[1])),
+        h("span.unit-state", {}, led(pending ? "warn" : ledOf(m)), pending ? tag[1] : (on ? t("On") : t("Off")))),
+      update ? iconButton("mod-update", t("Update to {0}", update.version), icons.update, () => installMod(update), { disabled: locked() })
+        : h("span.icon-action", { "aria-hidden": "true" }),
+      h("button.lever", { type: "button", role: "switch", "aria-checked": String(on), "aria-label": t("Use {0}", nameOf(m)), disabled: locked() || m.blocked, "data-k": "t" + m.id, onclick: () => toggle(m) },
+        h("span.mod-switch", { "aria-hidden": "true" })),
+      iconButton("mod-more", t("Actions for {0}", nameOf(m)), icons.more, (e) => showModActions(m, e.currentTarget), {
+        "aria-haspopup": "dialog", "data-k": "actions" + m.id,
+      })),
     sel && !wide.matches && h("li", {}, h("section.detail", { "aria-label": t("Details about {0}", nameOf(m)) }, modDetails(m)))];
   };
-  return [head(t("My mods"), t("Mods load from slot 1 down. Changes wait until you apply them. To add a mod, drop its ZIP anywhere in this window."), choose),
-    ups.length > 0 && h("div.note.up", {}, h("p", {}, h("b", {}, ups.length === 1 ? t("1 update:") : t("{0} updates:", ups.length)), " " + ups.map((r) => nameOf(r) + " " + r.version).join(", ")),
-      btn("btn", ups.length === 1 ? t("Update") : t("Update all"), () => updateAll(ups), { disabled: locked() })),
-    h("div.tools", {}, [["all", t("All"), S.mods.length], ["on", t("On"), S.mods.filter(isOn).length], ["off", t("Off"), S.mods.filter((m) => !isOn(m)).length]].map(([id, label, n]) =>
+  return [h("div.tools.mod-tools", {}, [["all", t("All"), S.mods.length], ["on", t("On"), S.mods.filter(isOn).length], ["off", t("Off"), S.mods.filter((m) => !isOn(m)).length]].map(([id, label, n]) =>
       h("button.chip", { type: "button", "aria-pressed": String(ui.filter === id), "data-k": "f" + id, onclick: () => { ui.filter = id; render(); } }, label + " " + n)),
-    searchBox(t("Search mods"), onQuery)),
-    shown.length === 0 ? showAll() : rackWith(shown.map(unit), wide.matches && chosen, modDetails)];
+    searchBox(t("Search mods"), onQuery), h("div.grow"),
+    ups.length > 1 && btn("btn", t("Update all"), () => updateAll(ups), { disabled: locked() }), add, queueBar()),
+    shown.length === 0 ? showAll() : rackWith(shown.map(unit), wide.matches && chosen, modDetails, "div.rack.installed-rack")];
+}
+function showModActions(m, source) {
+  const rect = source.getBoundingClientRect();
+  openActions(source, nameOf(m), rect.right - 220, rect.bottom, (action) => [
+    btn("alt", t("Change version"), () => action(() => settleQueue(() => changeModVersion(m))), { disabled: locked() }),
+    btn("alt.bad", t("Remove"), () => action(() => removeMod(m)), { disabled: locked() }),
+  ]);
+}
+async function changeModVersion(m) {
+  let versions = [];
+  let error = "";
+  try { versions = await call("modVersions", { mod: m.id }); }
+  catch (e) { error = e.message; }
+  if (locked() || ui.tab !== "mods" || !S.mods.some((mod) => mod.id === m.id && mod.version === m.version)) return;
+  const older = S.older[m.id];
+  const choices = versions.filter((r) => r.version !== m.version && r.version !== older);
+  const select = h("select", { autofocus: true },
+    older && h("option", { value: "rollback" }, t("{0} (local backup)", older)),
+    choices.map((r) => h("option", { value: r.version }, r.version + (r.experimental ? " · " + t("Experimental") : ""))));
+  const available = !!older || choices.length > 0;
+  dialog(false, t("Change version"),
+    h("p", {}, nameOf(m) + " · " + t("Version {0}", m.version)),
+    error && h("p.dim", {}, error),
+    available ? h("label", {}, t("Version"), select) : !error && h("p", {}, t("No other versions are available.")),
+    h("div.row", {},
+      available && btn("go", t("Change version"), () => {
+        close();
+        if (select.value === "rollback") return goBack(m);
+        const r = choices.find((r) => r.version === select.value);
+        if (r) withNeeds({ mod: r.id, version: r.version }, r, "install");
+      }),
+      btn("alt", t("Cancel"), close)));
 }
 function modDetails(m) {
   const order = shownMods(), i = order.indexOf(m), up = updateOf(m), off = { disabled: locked() }, e = errorsOf(m), r = storeOf(m);
@@ -654,31 +778,67 @@ function modDetails(m) {
 
 // Get mods -----------------------------------------------------------------------
 function storeState(r) { const have = S.mods.find((m) => m.id === r.id); return { have, up: have && newer(r.version, have.version) }; }
+function profileBrowser(open) {
+  Object.assign(ui, { profileBrowse: open, sel: null, filter: "all", query: "" });
+  $("content").scrollTop = 0;
+  render();
+  animatePage(open ? 1 : -1);
+}
+function openCatalogItem(r, event) {
+  const title = h("div.reader-title", {},
+    h("h1", { id: "catalog-title" }, nameOf(r)),
+    h("p.small", {}, [t("by {0}", r.author), t("version {0}", r.version), downloads(r.downloads)].join(" · ")));
+  showReader($("mod-preview"), event.currentTarget, h("article.catalog-detail", {}, storeDetails(r)), {
+    header: [title, catalogInstall(r, "d")],
+    point: event.detail ? { x: event.clientX, y: event.clientY } : null,
+  });
+}
+function catalogInstall(r, key) {
+  const { have, up } = storeState(r);
+  if (ui.profileBrowse && have?.on && !up) return h("button.btn.catalog-install.installed", { type: "button", disabled: true }, t("Installed"));
+  const text = ui.profileBrowse && up ? t("Update") : t("Install");
+  return btn((key === "d" ? "go" : "alt") + ".catalog-install", text, (e) => {
+    e.currentTarget.closest(".reader-popup")?.close();
+    if (!readyToInstall()) return ask(t("Install mod support"), [t("Set up mod support before installing mods.")], t("Go to setup"), t("Cancel"), () => go("setup"));
+    if (ui.profileBrowse) return installForProfile(r, activeProfile());
+    chooseInstallProfile(r);
+  }, { "data-k": key + r.id, disabled: locked() || !!S.profiles?.problem, "aria-label": t("Install {0}", nameOf(r)) });
+}
+function installForProfile(r, id) {
+  settleQueue(() => {
+    const start = () => withNeeds({ mod: r.id, profile: id }, r, "installProfile");
+    if (!r.community || storeState(r).have) return start();
+    ask(t("Install {0}?", nameOf(r)), [t("This is a community mod by {0}, not by MajinBarx. The project is on the launcher's list, but new versions are not reviewed one by one.", r.author),
+      t("Mods can run their own code on your PC when the game starts. Only install mods from people you trust.")],
+      t("Install mod"), t("Cancel"), start);
+  });
+}
+function chooseInstallProfile(r) {
+  const profiles = profileEntries();
+  const results = h("div.install-targets");
+  const show = (value) => {
+    const query = value.trim().toLocaleLowerCase(locale());
+    const visible = profiles.map((profile, i) => [profile, i]).filter(([p]) => p.name.toLocaleLowerCase(locale()).includes(query));
+    fill(results, visible.length === 0 && h("p.dim", {}, t("No matching profiles.")), visible.map(([p, i]) =>
+      h("div.install-target", {}, h("span.profile-chip." + profileTone(i), {}, lineIcon(icons.profile)), h("b.grow", {}, p.name),
+        btn("btn", t("Install"), () => { close(); installForProfile(r, p.id); }, { "aria-label": t("Install in {0}", p.name) }))));
+  };
+  const search = h("input", { type: "text", placeholder: t("Find a profile"), "aria-label": t("Find a profile"), autofocus: true, oninput: (e) => show(e.target.value) });
+  show("");
+  dialog("install-picker", t("Choose an install profile"),
+    h("p", {}, nameOf(r) + " · " + t("Version {0}", r.version)),
+    search, results,
+    h("p.dim.small", {}, t("Mod files and versions are shared. The selected profile controls which mods are enabled.")),
+    h("div.row", {}, btn("alt", t("Cancel"), close)));
+}
 function pageGet() {
   const by = { downloads: (a, b) => b.downloads - a.downloads, newest: (a, b) => (b.published ?? "").localeCompare(a.published ?? ""), name: () => 0 }[ui.sort];
   const filters = [["all", t("All"), () => true], ["own", "MajinBarx", (r) => !r.community], ["community", t("Community"), (r) => r.community]];
   const fits = filters.find(([id]) => id === ui.filter)?.[2] ?? (() => true);
   const mods = S.store.filter((r) => fits(r) && matches(r)).sort((a, b) => by(a, b) || nameOf(a).localeCompare(nameOf(b), locale()));
-  if (wide.matches && !S.store.some((r) => r.id === ui.sel)) ui.sel = mods[0]?.id ?? null;
-  const chosen = S.store.find((r) => r.id === ui.sel);
-  const button = (r, key) => {
-    const { have, up } = storeState(r);
-    if (have && !up) return h("span.count", {}, t("Installed"));
-    return btn(up ? "btn" : "go", up ? t("Update") : t("Install"), () => installMod(r), { "data-k": key + r.id, disabled: locked(), "aria-label": up ? t("Update {0}", nameOf(r)) : t("Install {0}", nameOf(r)) });
-  };
-  const unit = (r) => {
-    const sel = r.id === ui.sel, { have, up } = storeState(r), f = fit(r), co = coop(r.coop);
-    return [h("li.unit" + (sel ? ".sel" : ""), {},
-      h("button.pick", { type: "button", "aria-pressed": wide.matches ? String(sel) : null, "aria-expanded": wide.matches ? null : String(sel), "data-k": "p" + r.id, onclick: () => pick(r.id) },
-        h("span.leds", {}, led(have ? (up ? "warn" : "on") : r.community ? "info" : "dark")),
-        h("span.t", {}, h("b", {}, nameOf(r)), h("span", {}, `${r.author}, ${r.version}. ${descOf(r)}`)),
-        h("span.count", {}, downloads(r.downloads)),
-        h("span.tags", {}, r.experimental ? h("span.tag.warn", {}, t("Experimental")) : f && h("span.tag" + (f.ok ? ".ok" : ".warn"), {}, f.text),
-          co && h("span.tag" + co.cls, {}, co.short))),
-      h("div.act", {}, button(r, "i"))),
-    sel && !wide.matches && h("li", {}, h("section.detail", { "aria-label": t("Details about {0}", nameOf(r)) }, storeDetails(r)))];
-  };
-  return [head(t("Get mods"), t("From GitHub. A download is only installed if its checksum is right."),
+  return [h("div.head", {}, h("div.explore-heading", {},
+    ui.profileBrowse && iconButton("explore-back", t("Back to installed mods"), icons.back, () => profileBrowser(false), { "data-k": "browseBack" }),
+    h("h1", {}, t("Explore mods"))),
     btn("link", t("Add your own mods"), () => run("open", { what: "addMods" })),
     btn("btn", t("Look for new mods"), () => act(() => call("state", { refresh: true }), (s) => !s.offline && t("Mod list is up to date")))),
     S.offline && h("div.note.warn", {}, h("p", {}, S.offline)),
@@ -687,23 +847,31 @@ function pageGet() {
       S.store.some((r) => r.community) && filters.map(([id, label, test]) => h("button.chip", { type: "button", "aria-pressed": String(ui.filter === id), "data-k": "f" + id, onclick: () => { ui.filter = id; render(); } }, label + " " + S.store.filter(test).length)),
       searchBox(t("Search mods"), onQuery),
       h("label.sort", {}, t("Sort by"), h("select", { "data-k": "sort", onchange: (e) => { ui.sort = e.target.value; render(); } }, SORTS.map(([id, label]) => h("option", { value: id, selected: ui.sort === id }, t(label)))))),
-    S.store.length > 0 && (mods.length === 0 ? showAll() : rackWith(mods.map(unit), wide.matches && chosen, storeDetails))];
+    S.store.length > 0 && (mods.length === 0 ? showAll() : h("ul.catalog-list", {}, mods.map((r) => {
+      const f = fit(r), co = coop(r.coop);
+      return h("li.catalog-row", {},
+        h("button.catalog-open", { type: "button", onclick: (e) => openCatalogItem(r, e), "data-k": "catalog" + r.id },
+          h("span.catalog-copy", {},
+            h("span.row", {}, h("b", {}, nameOf(r)), h("small", {}, r.author + " · " + r.version)),
+            h("span.catalog-summary", {}, descOf(r)),
+            h("span.row.catalog-tags", {}, r.experimental ? h("span.tag.warn", {}, t("Experimental")) : f && h("span.tag" + (f.ok ? ".ok" : ".warn"), {}, f.text),
+              co && h("span.tag" + co.cls, {}, co.short), r.community && h("span.tag.grey", {}, t("Community"))))),
+        h("div.catalog-actions", {}, h("span.dim.small", {}, downloads(r.downloads)), catalogInstall(r, "i")));
+    })))];
 }
 function storeDetails(r) {
   const { have, up } = storeState(r), f = fit(r);
-  return [h("div.state", {}, led(r.community ? "info" : "on"), r.community ? t("Community mod") : t("By MajinBarx")),
-    h("div", {}, h("h2", {}, nameOf(r)), h("p.by", {}, [t("by {0}", r.author), t("version {0}", r.version), downloads(r.downloads)].join(", "))),
-    h("p", {}, descOf(r)), bars(r.id),
+  return [h("p", {}, descOf(r)), bars(r.id),
     r.experimental && h("div.box.warn", {}, h("b", {}, t("Experimental")), h("p", {}, t("Experimental: it may not work in every situation yet."))),
     f ? h("div.box" + (f.ok ? ".ok" : ".warn"), {}, h("b", {}, f.text), !f.ok && h("p", {}, t("You play build {0}. It may still work, the author has not said.", S.gameBuild)))
       : S.gameBuild && h("p.dim.small", {}, t("The author has not said which game build it was tested with.")),
     coopBox(r.coop),
     r.community && h("div.box.info", {}, h("b", {}, t("Community mod")), h("p", {}, t("Community mod: it can run its own code on your PC when the game starts. Only install mods from people you trust."))),
-    r.news?.length > 0 && h("section", {}, h("h3", {}, t("Versions")),
-      h("div.vers", {}, r.news.slice(0, 3).map((n) => h("div", {}, h("b", {}, n.version), h("span", {}, released(n))))),
-      btn("link", t("Show changelog"), () => showChangelog(r), { "data-k": "log" + r.id })),
-    h("div.row", {}, have && !up ? h("span.tag.ok", {}, t("Installed")) : btn(up ? "btn" : "go", up ? t("Update to {0}", r.version) : t("Install"), () => installMod(r), { disabled: locked(), "data-k": "d" + r.id }),
-      h("button.alt", { type: "button", onclick: () => run("open", { what: "page", mod: r.id }) }, t("View on GitHub"))),
+    r.news?.length > 1 && h("section", {}, h("h3", {}, t("Versions")),
+      h("div.vers", {}, r.news.slice(0, 3).map((n) => h("div", {}, h("b", {}, n.version), h("span", {}, released(n)))))),
+    h("div.row", {},
+      h("button.alt", { type: "button", onclick: () => run("open", { what: "page", mod: r.id }) }, t("View on GitHub")),
+      r.news?.length > 0 && btn("link", t("Show changelog"), () => showChangelog(r), { "data-k": "log" + r.id })),
     up && newsOf(have, r)];
 }
 
@@ -770,8 +938,9 @@ function watchLog() {
 }
 // The languages are named in their own language, so everyone finds theirs.
 const languages = () => [{ id: "auto", name: t("Like Windows ({0})", L.windows) }, ...L.names];
-const languageButtons = () => h("div.seg", { role: "group", "aria-label": t("Language") }, languages().map((l) =>
-  h("button", { type: "button", "aria-pressed": String(l.id === L.chosen), lang: l.id === "auto" ? null : l.id, disabled: ui.busy, "data-k": "lang" + l.id, onclick: () => setLanguage(l.id) }, l.name)));
+const languageSelect = () => h("select.language-select", { "aria-label": t("Language"), disabled: ui.busy, "data-k": "language",
+  onchange: (e) => setLanguage(e.target.value) },
+  languages().map((l) => h("option", { value: l.id, lang: l.id === "auto" ? null : l.id, selected: l.id === L.chosen }, l.name)));
 async function setLanguage(to) {
   try { speak(await call("language", { to })); await load(); } catch (e) { render(); say(e.message, true); }
 }
@@ -783,7 +952,7 @@ function pageSettings() {
   const option = (key, title, text) => row(title, text, h("button.switch", { type: "button", "aria-pressed": String(S.options[key]), "aria-label": title, disabled: ui.busy, "data-k": key, onclick: () => setOption(key, !S.options[key]) }, h("i"), S.options[key] ? t("On") : t("Off")));
   return [head(t("Settings")),
     h("section.panel", {}, h("h2", {}, t("Launcher")),
-      row(t("Language"), t("Mods use it too for descriptions and settings, if they have texts in this language."), languageButtons()),
+      row(t("Language"), t("Mods use it too for descriptions and settings, if they have texts in this language."), languageSelect()),
       option("dailyBackup", t("Back up saves every day you play"), t("When you press Play and there is no backup from today yet. On top of the backups before risky changes.")),
       option("closeOnPlay", t("Close the launcher when the game starts"), t("Start it again to change mods.")),
       row("ModRack Launcher", t("You have version {0}.", S.version), btn("link", t("What's new"), () => run("open", { what: "launcherPage" })),
@@ -802,13 +971,31 @@ function pageSettings() {
         S.reset && btn("link", t("Undo last reset"), undoReset, { disabled: locked() }), btn("alt.bad", t("Remove everything"), resetAll, { disabled: locked(), "data-k": "reset" })))];
 }
 const run = (cmd, args) => call(cmd, args).catch((e) => { say(e.message, true); return false; });
-const go = (tab) => { Object.assign(ui, { tab, sel: null, filter: "all", query: "", had: S.mods.map((m) => m.id) }); render(); scrollTo(0, 0); loadSettings(); };
+let pageAnimation;
+function animatePage(direction = 0) {
+  pageAnimation?.cancel();
+  if (reducedMotion.matches) return;
+  const frames = direction
+    ? [{ opacity: 0.5, transform: "translateX(" + (direction * 16) + "px)" }, { opacity: 1, transform: "translateX(0)" }]
+    : [{ opacity: 0.5 }, { opacity: 1 }];
+  pageAnimation = $("content").animate(frames, { duration: direction ? 185 : 135, easing: "cubic-bezier(.2,.65,.25,1)" });
+}
+function go(tab) {
+  const changed = ui.tab !== tab || ui.profileBrowse;
+  Object.assign(ui, { tab, profileBrowse: false, sel: null, filter: "all", query: "", had: S.mods.map((m) => m.id) });
+  $("content").scrollTop = 0;
+  document.querySelector(".reader-popup[open]")?.close();
+  render();
+  if (changed) animatePage();
+  loadSettings();
+  if (tab === "home") loadNews();
+}
 
 // First start --------------------------------------------------------------------
 function pageSetup() {
   const working = ui.busy && ui.step >= 0, at = ui.step;
-  return h("main.setup", {},
-    h("div", {}, h("div.brand", {}, logo(), h("b", {}, "ModRack Launcher")),
+  return h("section.setup", {},
+    h("div", {},
       h("h1", {}, S.game ? t("Get your game ready for mods") : t("Where is your game?")),
       h("p", {}, S.game ? t("The launcher installs two free tools next to DataCenter Tycoon. Your game files and saves stay as they are.")
         : t("The launcher could not find DataCenter Tycoon in your Steam libraries. Choose its folder to continue.")),
@@ -816,64 +1003,336 @@ function pageSetup() {
       h("div.row", {}, S.game ? (working ? h("b", {}, t("Installing. Keep the game closed.")) : btn("go", t("Install mod support"), setup, { "data-k": "setup" })) : btn("go", t("Choose game folder"), chooseFolder),
         S.game && !working && btn("btn", t("Choose another folder"), chooseFolder)),
       S.reset && !working && [h("p", {}, t("All mods and tools were removed on {0}.", when(S.reset.time))), btn("btn", t("Bring everything back"), undoReset, { disabled: locked(), "data-k": "undo" })],
-      h("div.lang", {}, t("Language"), languageButtons())),
+      h("label.lang", {}, t("Language"), languageSelect())),
     h("ol", { "aria-label": t("Steps") }, STEPS.map(([name, hint], i) => h("li" + (at > i ? ".done" : at === i ? ".now" : ""), {},
       h("span", {}, String(i + 1).padStart(2, "0")), led(at > i ? "on" : at === i ? "warn.blink" : "dark"),
       h("span.t", {}, h("b", {}, t(name)), h("span", {}, t(hint))), h("b", {}, at > i ? t("Done") : at === i ? t("Working…") : t("Waiting"))))));
 }
 const chooseFolder = () => act(() => call("chooseFolder"));
 
-// The frame ----------------------------------------------------------------------
-function topBar() {
-  const n = queueCount();
-  return h("header.top", {}, h("div.brand", {}, logo(), h("b", {}, "ModRack Launcher"), h("span", {}, S.version)),
-    h("span.build", {}, [S.gameBuild && t("DataCenter Tycoon build {0}", S.gameBuild), S.modkit.version && "DCT ModKit " + S.modkit.version].filter(Boolean).join(", ")),
-    n > 0 && h("div.queue", { role: "region", "aria-label": t("Changes waiting") }, h("span", {}, n === 1 ? t("1 change waiting") : t("{0} changes waiting", n)),
-      btn("alt", t("Discard"), () => { clearQueue(); render(); }, { "data-k": "discard" }),
-      btn("apply", t("Apply changes"), () => applyQueue(), { disabled: locked(), "data-k": "apply" })));
+const newsByLanguage = new Map();
+async function loadNews(retry = false) {
+  const language = L.shown;
+  const previous = newsByLanguage.get(language);
+  if (!retry && previous && (!previous.checked || Date.now() - previous.checked < 300000)) return;
+  newsByLanguage.set(language, {});
+  if (ui.tab === "home") render();
+  try { newsByLanguage.set(language, { articles: await call("steamNews"), checked: Date.now() }); }
+  catch (e) { newsByLanguage.set(language, { error: e.message, checked: Date.now() }); }
+  if (L.shown === language && ui.tab === "home") render();
 }
-function sidebar() {
-  const on = S.mods.filter(isOn).length, ups = S.mods.filter(updateOf).length;
-  const errors = S.runHidden || !S.run ? 0 : S.run.errors.reduce((n, e) => n + e.messages.length, 0);
-  const now = profileNow();
-  const count = (n, label, cls) => h("div", {}, h("b." + (n > 0 ? cls : "z"), {}, String(n)), h("span", {}, label));
-  const item = ([id, label, n]) => h("button", { type: "button", "aria-current": ui.tab === id && "page", "data-k": "n" + id, onclick: () => go(id) }, h("i"), label, n > 0 && h("span", {}, n));
-  return h("aside", {},
-    h("button.power" + (S.running ? ".running" : ""), { type: "button", onclick: play, disabled: ui.busy || S.running, "data-k": "play", "aria-label": S.running ? t("The game is running") : t("Play") },
-      h("i", {}, svg("0 0 24 24", "M12 3v8M6.4 6.6a8 8 0 1 0 11.2 0")),
-      h("span", {}, h("b", {}, S.running ? t("Running") : t("Play")), h("span", {}, S.running ? t("Close the game to change mods") : t("Starts through Steam")))),
-    h("div.counts", {}, count(on, t("on"), "g"), count(ups, t("updates"), "a"), count(errors, t("errors"), "r")),
-    S.profiles?.problem ? h("div.profiles", {}, h("p.small", {}, S.profiles.problem), btn("dash", t("Open folder"), () => run("open", { what: "mods" })))
-      : h("div.profiles", { role: "group", "aria-label": t("Profile") }, h("div.label", {}, t("Profile")),
-        now ? S.profiles.all.map((p) => h("button.p", { type: "button", "aria-current": p.id === S.profiles.active ? "true" : null, disabled: locked(), "data-k": "pr" + p.id, onclick: () => useProfile(p.id) },
-          h("b", {}, p.name), h("span", {}, p.id === S.profiles.active ? t("{0} on", on) : t("{0} on", p.on))))
-          : h("p.small.dim", {}, t("One set of mods. Make profiles to switch between several.")),
-        h("div.tiny", {}, btn("dash", t("New"), newProfile, { disabled: locked(), "data-k": "newprofile", "aria-label": t("New profile") }),
-          btn("dash", t("Share code"), shareProfile, { "data-k": "share" }),
-          btn("dash", t("Add a code"), addCode, { disabled: locked(), "data-k": "addcode" }),
-          now && btn("dash", t("Manage"), manageProfiles, { disabled: locked(), "data-k": "profiles", "aria-label": t("Manage profiles") }))),
-    h("nav", { "aria-label": t("Sections") }, [["mods", t("My mods"), S.mods.length], ["get", t("Get mods")], ["saves", t("Saves")], ["settings", t("Settings")]].map(item)));
+function showNews(article, source) {
+  showReader($("news-preview"), source, h("article.news-preview-body", {},
+    h("time.dim.small", { datetime: article.published }, dayOf(article.published)),
+    h("h2", { id: "news-title" }, article.title),
+    h("p.news-text", {}, article.body)),
+  { header: [btn("alt", t("Open in browser"), () => run("openSteamNews", { article: article.id }))] });
+}
+const readerAnimations = new WeakMap();
+const readerStart = (reader) => reader.id === "mod-preview" ? "scale(.94)" : "scale(.985)";
+function showReader(reader, source, content, { header = [], point } = {}) {
+  const dismiss = iconButton("reader-close", t("Close"), icons.close, () => dismissReader(reader));
+  fill(reader, h("header.reader-tools", {}, header, dismiss), content);
+  if (!reader.open) {
+    readerAnimations.get(reader)?.cancel();
+    reader.removeAttribute("data-closing");
+    const trigger = source.getBoundingClientRect();
+    source.focus({ preventScroll: true });
+    reader.showModal();
+    if (reader.id === "mod-preview") {
+      const box = reader.getBoundingClientRect();
+      const x = point?.x ?? trigger.left + trigger.width / 2;
+      const y = point?.y ?? trigger.top + trigger.height / 2;
+      const percent = (value, start, length) => Math.max(0, Math.min(100, (value - start) / length * 100));
+      reader.style.transformOrigin = percent(x, box.left, box.width) + "% " + percent(y, box.top, box.height) + "%";
+    }
+    if (!reducedMotion.matches) readerAnimations.set(reader, reader.animate(
+      [{ opacity: 0, transform: readerStart(reader) }, { opacity: 1, transform: "scale(1)" }],
+      { duration: reader.id === "mod-preview" ? 200 : 160, easing: "cubic-bezier(.2,.7,.25,1)" },
+    ));
+  }
+  reader.scrollTop = 0;
+  dismiss.focus({ preventScroll: true });
+}
+function dismissReader(reader) {
+  if (!reader.open || reader.hasAttribute("data-closing")) return;
+  if (reducedMotion.matches) { reader.close(); return; }
+  const styles = getComputedStyle(reader);
+  const start = { opacity: Number(styles.opacity), transform: styles.transform };
+  readerAnimations.get(reader)?.cancel();
+  reader.setAttribute("data-closing", "");
+  const animation = reader.animate([start, { opacity: 0, transform: readerStart(reader) }],
+    { duration: 120, easing: "ease-in", fill: "forwards" });
+  readerAnimations.set(reader, animation);
+  animation.onfinish = () => reader.close();
+}
+reducedMotion.addEventListener("change", () => {
+  if (!reducedMotion.matches) return;
+  pageAnimation?.cancel();
+  for (const reader of document.querySelectorAll(".reader-popup[open]")) {
+    if (reader.hasAttribute("data-closing")) reader.close();
+    else readerAnimations.get(reader)?.cancel();
+  }
+});
+function pageHome() {
+  const news = newsByLanguage.get(L.shown);
+  const profileCards = profileEntries().map((p, index) => {
+    const ready = readyToInstall();
+    return h("article.home-profile." + profileTone(index), {},
+      h("button.home-profile-open", { type: "button", disabled: !ready || (locked() && p.id !== activeProfile()),
+        "data-k": "homeProfile" + p.id, "aria-label": t("Open {0}", p.name), onclick: () => useProfile(p.id) },
+        h("span.profile-chip", {}, lineIcon(icons.profile)),
+        h("span.home-profile-info", {}, h("span.row", {}, h("b", {}, p.name), p.shared && h("span.tag.up", {}, t("Shared"))),
+          h("small", {}, modsOn(p.on ?? S.mods.filter((m) => m.on).length)))),
+      h("div.home-profile-actions", {},
+        playButton(() => useProfile(p.id, play), {
+          running: S.running && p.id === activeProfile(), disabled: !ready || locked(),
+          key: "homePlay" + p.id, label: t("Play {0}", p.name),
+        }),
+        profileMenu(p, "homeActions", !ready)));
+  });
+  return [head(t("Home")), h("div.home-grid", {},
+    h("section.home-panel", {},
+      h("div.home-panel-head", {}, h("h2", {}, t("Your profiles")), readyToInstall() && !S.profiles?.problem &&
+        btn("alt", t("Add profile"), profileOptions, { disabled: locked() })),
+      S.profiles?.problem ? [h("p.bad", {}, S.profiles.problem), btn("alt", t("Open folder"), () => run("open", { what: "mods" }))]
+        : S.game && h("div.home-profiles", {}, profileCards),
+      !readyToInstall() && btn("go", t("Go to setup"), () => go("setup"))),
+    h("section.home-panel", {}, h("div.home-panel-head", {}, h("h2", {}, t("DataCenter Tycoon news")),
+      btn("link", "Steam", () => run("openSteamNews"))),
+      news?.error ? h("div.news-state", {}, h("p", {}, news.error), btn("alt", t("Try again"), () => loadNews(true)))
+        : !news?.articles ? h("p.dim", { role: "status" }, t("Loading Steam news…"))
+        : news.articles.length === 0 ? h("p.dim", {}, t("No Steam news is available."))
+        : h("div.news-list", {}, news.articles.map((article) =>
+          h("button.news-item", { type: "button", onclick: (e) => showNews(article, e.currentTarget), "data-k": "news" + article.id },
+            h("time", { datetime: article.published }, dayOf(article.published)), h("b", {}, article.title), lineIcon(icons.next))))))];
+}
+
+// The frame ----------------------------------------------------------------------
+function queueBar() {
+  const n = queueCount();
+  return n > 0 && h("div.queue", { role: "region", "aria-label": t("Changes waiting") }, h("span", {}, n === 1 ? t("1 change waiting") : t("{0} changes waiting", n)),
+      btn("alt", t("Discard"), () => { clearQueue(); render(); }, { "data-k": "discard" }),
+      btn("apply", t("Apply changes"), () => applyQueue(), { disabled: locked(), "data-k": "apply" }));
+}
+const icons = {
+  home: "M3 10l9-7 9 7M5 9v12h5v-7h4v7h5V9",
+  browse: "M16 16l5 5M18 11a7 7 0 1 1-14 0 7 7 0 0 1 14 0",
+  saves: "M4 6a8 3 0 1 0 16 0 8 3 0 0 0-16 0m0 0v12a8 3 0 0 0 16 0V6M4 12a8 3 0 0 0 16 0",
+  settings: "M4 6h16M4 12h16M4 18h16M8 3v6m8 0v6m-6 0v6",
+  update: "M12 3v12m-4-4 4 4 4-4M4 17v4h16v-4",
+  profile: "M5 4h14v16H5zM5 10h14M5 15h14M15 7h1m-1 5.5h1m-1 5h1",
+  plus: "M12 5v14M5 12h14",
+  copy: "M8 8h12v12H8zM16 4H4v12",
+  code: "m8 7-5 5 5 5m8-10 5 5-5 5m-2-14-4 18",
+  next: "m9 6 6 6-6 6",
+  minimize: "M5 12h14",
+  maximize: "M5 5h14v14H5z",
+  restore: "M5 8h11v11H5zM8 5h11v11",
+  close: "m6 6 12 12M18 6 6 18",
+  panel: "M3 5h18v14H3zM9 5v14m5-10 3 3-3 3",
+  more: "M12 5h.01M12 12h.01M12 19h.01",
+  clock: "M12 6v6l4 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0",
+  back: "M20 12H4m7-7-7 7 7 7",
+};
+const lineIcon = (path) => svg("0 0 24 24", path);
+const iconButton = (className, label, icon, onclick, props = {}) =>
+  h("button.icon-action." + className, { type: "button", title: label, "aria-label": label, onclick, ...props }, lineIcon(icon));
+const hasUpdates = () => !!(S?.launcherUpdate || S?.modkitUpdate);
+const windowAction = (action) => chrome.webview.postMessage({ id: 0, cmd: "window" + action });
+function syncWindowControl() {
+  const button = $("maximize");
+  if (!button) return;
+  const label = maximized ? t("Restore window") : t("Maximize window");
+  button.setAttribute("aria-label", label);
+  button.title = label;
+  fill(button, lineIcon(maximized ? icons.restore : icons.maximize));
+}
+function renderTopBar() {
+  const control = (action, label, icon, props = {}) => h("button.window-button", {
+    type: "button", title: label, "aria-label": label, "data-k": "window" + action, onclick: () => windowAction(action), ...props,
+  }, icon && lineIcon(icon));
+  fill($("chrome"), h("div.brand", {}, logo(27), h("b", {}, "ModRack Launcher")),
+    h("div.title-meta", {}, S?.game && h("span.build", {}, [
+      S.gameBuild && t("DataCenter Tycoon build {0}", S.gameBuild),
+      S.modkit?.version && "DCT ModKit " + S.modkit.version,
+    ].filter(Boolean).join(", ")), S?.version && h("span.version", {}, S.version)),
+    h("div.window-actions", {},
+      control("Minimize", t("Minimize window"), icons.minimize),
+      control("Maximize", null, null, { id: "maximize" }),
+      control("Close", t("Close window"), icons.close, { class: "window-button window-close" })));
+  syncWindowControl();
+}
+function playButton(onclick, { running = S.running, disabled = locked(), key = "play", label = t("Play") } = {}) {
+  return h("button.power", { type: "button", onclick, disabled, "data-k": key, "aria-label": running ? t("The game is running") : label },
+    svg("0 0 24 24", running ? "M5 5h14v14H5z" : "M5 3l16 9-16 9z"), running ? t("Running") : t("Play"));
+}
+function launchPanel() {
+  const profile = profileNow() ?? profileEntries()[0];
+  const tone = profileTone(profileEntries().findIndex((p) => p.id === profile.id));
+  return h("section.profile-header", { "aria-labelledby": "launch-title" },
+    h("div.profile-emblem." + tone, {}, h("img", { src: "launch-racks.webp", alt: "", width: "576", height: "384" })),
+    h("div.profile-title", {},
+      h("div.row", {}, h("h1", { id: "launch-title" }, profile.name),
+        profile.shared && h("span.tag.up", {}, t("Shared"))),
+      h("div.profile-playtime", {}, lineIcon(icons.clock), h("span", { id: "playtime" }, playtimeText(S.playSeconds)))),
+    h("div.profile-header-actions", {},
+      btn("alt", t("Share code"), () => shareProfile(profile), { disabled: !!S.profiles?.problem, "data-k": "shareProfile" }),
+      profileMenu(profile, "profileActions", !!S.profiles?.problem), playButton(play)));
+}
+function playtimeText(seconds = 0) {
+  if (seconds === 0) return t("No playtime recorded");
+  if (seconds < 60) return t("Played less than a minute");
+  const unit = (unit, value) => new Intl.NumberFormat(locale(), { style: "unit", unit, unitDisplay: "short" }).format(value);
+  const hours = Math.floor(seconds / 3600), minutes = Math.floor(seconds / 60) % 60;
+  const duration = [hours && unit("hour", hours), minutes && unit("minute", minutes)].filter(Boolean).join(" ");
+  return t("Played {0}", duration);
+}
+function toggleSidebar() {
+  ui.sidebarOpen = !ui.sidebarOpen;
+  hideRailTip();
+  $("sidebar").classList.toggle("expanded", ui.sidebarOpen);
+  updateSidebarToggle(document.querySelector('[data-k="rail-toggle"]'));
+}
+function updateSidebarToggle(button) {
+  const label = ui.sidebarOpen ? t("Collapse sidebar") : t("Expand sidebar");
+  button.setAttribute("aria-label", label);
+  button.setAttribute("aria-expanded", String(ui.sidebarOpen));
+  button.dataset.tip = label;
+  button.querySelector(".rail-label").textContent = label;
+}
+function profileMenu(p, key, disabled) {
+  return iconButton("profile-more", t("Actions for {0}", p.name), icons.more, (e) => showProfileActions(e, p), {
+    "aria-haspopup": "dialog", "data-k": key + p.id, disabled: ui.busy || disabled,
+  });
+}
+function showProfileActions(e, p) {
+  e.preventDefault();
+  const source = e.currentTarget;
+  const rect = source.getBoundingClientRect();
+  const x = e.type === "contextmenu" && e.clientX ? e.clientX : e.type === "click" ? rect.right - 220 : rect.right;
+  const y = e.type === "contextmenu" && e.clientY ? e.clientY : rect.bottom;
+  const canDelete = profileEntries().length > 1 && !locked();
+  openActions(source, p.name, x, y, (doAction) => [
+    btn("alt", t("Share code"), () => doAction(() => shareProfile(p))),
+    btn("alt", t("Rename"), () => doAction(() => renameProfile(p)), { disabled: locked() }),
+    btn("alt.bad", t("Delete"), () => doAction(() => deleteProfile(p)), {
+      disabled: !canDelete, title: profileEntries().length < 2 ? t("Keep at least one profile.") : null,
+    })]);
+}
+function openActions(source, label, x, y, actions) {
+  const menu = $("profile-actions");
+  const doAction = (action) => { menu.hidePopover(); source.focus({ preventScroll: true }); action(); };
+  menu.setAttribute("aria-label", label);
+  fill(menu, h("p", {}, label), actions(doAction));
+  menu.showPopover({ source });
+  const width = menu.offsetWidth, height = menu.offsetHeight, trigger = source.getBoundingClientRect();
+  const left = Math.max(8, Math.min(x, innerWidth - width - 8));
+  const top = Math.max(8, Math.min(y, innerHeight - height - 8));
+  menu.style.left = left + "px";
+  menu.style.top = top + "px";
+  const anchorX = Math.max(0, Math.min(width, trigger.left + trigger.width / 2 - left));
+  const anchorY = Math.max(0, Math.min(height, trigger.top + trigger.height / 2 - top));
+  menu.style.transformOrigin = anchorX + "px " + anchorY + "px";
+  menu.querySelector("button:not(:disabled)")?.focus();
+}
+let railTimer;
+function hideRailTip() {
+  clearTimeout(railTimer);
+  $("rail-tooltip").hidden = true;
+}
+function showRailTip(button) {
+  hideRailTip();
+  if (ui.sidebarOpen || !button.dataset.tip) return;
+  railTimer = setTimeout(() => {
+    if (!button.isConnected || ui.sidebarOpen) return;
+    const tip = $("rail-tooltip"), rect = button.getBoundingClientRect();
+    tip.textContent = button.dataset.tip;
+    tip.hidden = false;
+    tip.style.left = Math.round(rect.right + 12) + "px";
+    tip.style.top = Math.max(6, Math.min(innerHeight - tip.offsetHeight - 6, rect.top + (rect.height - tip.offsetHeight) / 2)) + "px";
+  }, 250);
+}
+function renderSidebar(side) {
+  const item = (label, icon, props) => h("button.rail-button", { type: "button", "aria-label": label, "data-tip": label,
+    onmouseenter: (e) => showRailTip(e.currentTarget), onmouseleave: hideRailTip,
+    onfocus: (e) => { if (e.currentTarget.matches(":focus-visible")) showRailTip(e.currentTarget); }, onblur: hideRailTip, ...props },
+    h("span.rail-icon", {}, lineIcon(icon)), h("span.rail-label", { "aria-hidden": "true" }, label));
+  const section = (id, label, icon) => item(label, icon, { "aria-current": ui.tab === id && "page", "data-k": "n" + id, onclick: () => go(id) });
+  const active = activeProfile();
+  const toggle = item(t("Expand sidebar"), icons.panel, { "data-k": "rail-toggle", "aria-controls": "sidebar-nav", onclick: toggleSidebar });
+  updateSidebarToggle(toggle);
+  const scroll = side.querySelector("nav")?.scrollTop ?? 0;
+  const nav = h("nav", { id: "sidebar-nav", "aria-label": t("Sections") },
+    section("home", t("Home"), icons.home),
+    section("get", t("Explore mods"), icons.browse),
+    section("saves", t("Saves"), icons.saves),
+    h("hr"),
+    h("div.rail-profiles", { role: "group", "aria-label": t("Profiles") },
+      S.profiles?.problem
+        ? item(t("Profiles"), icons.profile, { onclick: () => go("home") })
+        : S.game && profileEntries().map((p, index) => item(p.name, icons.profile, {
+          class: "rail-button " + profileTone(index),
+          "aria-current": ui.tab === "mods" && p.id === active ? "page" : null,
+          "aria-disabled": p.id !== active && locked() ? "true" : null,
+          "aria-haspopup": "dialog", "data-k": "pr" + p.id,
+          onclick: () => useProfile(p.id),
+          oncontextmenu: (e) => showProfileActions(e, p),
+          onkeydown: (e) => { if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) showProfileActions(e, p); },
+        }))),
+    h("hr"),
+    readyToInstall() && item(t("Add profile"), icons.plus, { disabled: locked() || !!S.profiles?.problem, "data-k": "addprofile", onclick: profileOptions }));
+  fill(side, nav, h("div.rail-footer", {}, hasUpdates() && item(t("Updates"), icons.update, {
+    "data-k": "nupdates", "data-tip": t("New updates are available"), onclick: showUpdates,
+  }),
+    section("settings", t("Settings"), icons.settings), toggle));
+  nav.scrollTop = scroll;
+}
+function showUpdates() {
+  const choices = [];
+  if (S.launcherUpdate) choices.push({ name: "ModRack Launcher", version: S.launcherUpdate, update: updateLauncher, disabled: locked() });
+  if (S.modkitUpdate) choices.push({ name: "DCT ModKit", version: S.modkitUpdate, update: setup, disabled: locked() });
+  if (!choices.length) return;
+  let selected = choices.find((option) => !option.disabled);
+  const now = btn("go", t("Update now"), () => {
+    if (!selected || locked()) return;
+    close();
+    selected.update();
+  }, { disabled: !selected });
+  dialog(false, t("New updates are available"),
+    h("div.update-options", {}, choices.map((option) =>
+      h("label.update-choice", {},
+        choices.length > 1 && h("input", { type: "radio", name: "update", checked: option === selected, disabled: option.disabled,
+          onchange: () => { selected = option; now.disabled = false; } }),
+        h("b", {}, option.name), h("span.dim", {}, t("Version {0}", option.version))))),
+    h("div.row", {}, now, btn("alt", t("Not now"), close)));
 }
 function render() {
   if (!S) return;
   const key = document.activeElement?.dataset?.k, caret = document.activeElement?.selectionStart;
-  const old = document.querySelector("[data-scroll]"), seen = old && [old.dataset.scroll, old.scrollTop], y = scrollY;
-  const ready = !!S.game && S.ue4ss.state === "ok" && S.modkit.state === "ok", shell = ready && !(ui.step >= 0 && ui.busy);
-  $("app").className = shell ? "shell" : "";
-  if (!shell) $("app").replaceChildren(pageSetup());
-  else {
-    fill($("app"), topBar(), sidebar(), h("main", {}, [
-      S.running && h("div.note.warn", {}, h("p", {}, t("Close the game to change mods or restore saves."))),
-      S.launcherUpdate && h("div.note.up", {}, ui.updating
-        ? h("p", { role: "status" }, t("Downloading ModRack Launcher {0}. The launcher closes and opens again by itself.", S.launcherUpdate))
-        : [h("p", {}, t("ModRack Launcher {0} is available. You have {1}.", S.launcherUpdate, S.version)),
-          btn("link", t("What's new"), () => run("open", { what: "launcherPage" })), btn("go", t("Update launcher"), updateLauncher)]),
-      runNote(),
-      S.modkitUpdate && h("div.note.up", {}, h("p", {}, t("DCT ModKit {0} is available.", S.modkitUpdate)), btn("go", t("Update ModKit"), setup, { disabled: locked() })),
-      { mods: pageMods, get: pageGet, saves: pageSaves, settings: pageSettings }[ui.tab]()].flat(Infinity)));
+  const old = document.querySelector("[data-scroll]"), seen = old && [old.dataset.scroll, old.scrollTop];
+  const app = $("app");
+  hideRailTip();
+  const ready = readyToInstall();
+  renderTopBar();
+  app.className = "shell";
+  {
+    if (!$("sidebar")) fill(app, h(ui.sidebarOpen ? "aside.sidebar.expanded" : "aside.sidebar", { id: "sidebar" }), h("main", { id: "content" }));
+    renderSidebar($("sidebar"));
+    const main = $("content"), y = main.scrollTop;
+    const setupView = ui.tab === "setup" || (!ready && ["mods", "settings"].includes(ui.tab)) || ui.step >= 0;
+    fill(main, [
+      ui.updating && h("div.note.up", {}, h("p", { role: "status" }, t("Downloading ModRack Launcher {0}. The launcher closes and opens again by itself.", S.launcherUpdate))),
+      (ui.tab !== "mods" || ui.profileBrowse) && queueBar(),
+      setupView ? pageSetup() : [
+        ui.tab === "mods" && launchPanel(),
+        S.running && ui.tab === "saves" && h("div.note.warn", {}, h("p", {}, t("Close the game to change mods or restore saves."))),
+        ui.tab === "mods" && !ui.profileBrowse && runNote(),
+        ({ home: pageHome, mods: ui.profileBrowse ? pageGet : pageMods, get: pageGet, saves: pageSaves, settings: pageSettings })[ui.tab](),
+      ]].flat(Infinity));
     const now = document.querySelector("[data-scroll]");
     if (seen && now?.dataset.scroll === seen[0]) now.scrollTop = seen[1];
-    if (scrollY !== y) scrollTo(0, y);
+    main.scrollTop = y;
   }
   if (key) {
     const el = document.querySelector(`[data-k="${CSS.escape(key)}"]`);
@@ -882,23 +1341,65 @@ function render() {
   }
 }
 wide.addEventListener("change", render);
+const modal = $("dialog");
+const wizardBusy = () => ui.busy && modal.classList.contains("profile-wizard");
+for (const popup of document.querySelectorAll("dialog")) {
+  const reader = popup.classList.contains("reader-popup");
+  function clickedBackdrop(e) {
+    if (e.target !== popup) return false;
+    const box = popup.getBoundingClientRect();
+    return e.clientX < box.left || e.clientX >= box.right || e.clientY < box.top || e.clientY >= box.bottom;
+  }
+  let pressedBackdrop = false;
+  popup.addEventListener("pointerdown", (e) => { pressedBackdrop = clickedBackdrop(e); });
+  popup.addEventListener("click", (e) => {
+    const dismiss = pressedBackdrop && clickedBackdrop(e);
+    pressedBackdrop = false;
+    if (!dismiss || (popup === modal && wizardBusy())) return;
+    e.stopPropagation();
+    if (reader) dismissReader(popup);
+    else popup.close();
+  });
+  if (reader) {
+    popup.addEventListener("cancel", (e) => { e.preventDefault(); dismissReader(popup); });
+    popup.addEventListener("close", () => {
+      if (popup.open) return;
+      readerAnimations.get(popup)?.cancel();
+      readerAnimations.delete(popup);
+      popup.removeAttribute("data-closing");
+    });
+  }
+}
+modal.addEventListener("cancel", (e) => {
+  if (wizardBusy()) e.preventDefault();
+});
 
 // Dropping a ZIP anywhere --------------------------------------------------------
 let depth = 0;
 const hasFiles = (e) => e.dataTransfer?.types.includes("Files");
-addEventListener("dragenter", (e) => { if (hasFiles(e)) { depth++; $("drop").hidden = false; } });
-addEventListener("dragleave", (e) => { if (hasFiles(e) && --depth <= 0) { depth = 0; $("drop").hidden = true; } });
+const canDropZip = () => S?.game && !locked() && !document.querySelector("dialog:modal");
+addEventListener("dragenter", (e) => { if (hasFiles(e) && canDropZip()) { depth++; $("drop").hidden = false; } });
+addEventListener("dragleave", (e) => { if (hasFiles(e) && depth > 0 && --depth === 0) $("drop").hidden = true; });
 addEventListener("dragover", (e) => e.preventDefault());
 addEventListener("drop", (e) => {
   e.preventDefault(); depth = 0; $("drop").hidden = true;
-  if (e.dataTransfer.files.length && S?.game && !ui.busy) zip(call("dropZip", {}, e.dataTransfer.files));
+  if (e.dataTransfer?.files.length && canDropZip()) zip(call("dropZip", {}, e.dataTransfer.files));
 });
 
 // The game or an editor may change things while the launcher is open.
 addEventListener("focus", () => { if (S && !ui.busy) load().catch(() => {}); });
+let checkingRun = false;
 setInterval(async () => {
-  if (!S || ui.busy) return;
-  const running = await call("running").catch(() => S.running);
-  if (S.game && running !== S.running && !ui.busy) load().catch(() => {});
+  if (!S?.game || ui.busy || checkingRun) return;
+  const state = S;
+  checkingRun = true;
+  const status = await call("running").catch(() => null);
+  checkingRun = false;
+  if (!status || state !== S || ui.busy) return;
+  if (status.running !== state.running) return load().catch(() => {});
+  S.playSeconds = status.playSeconds;
+  const label = $("playtime");
+  if (label) label.textContent = playtimeText(S.playSeconds);
 }, 3000);
-call("texts").then(speak).then(() => load()).catch((e) => say(e.message, true));
+renderTopBar();
+call("texts").then(speak).then(() => { renderTopBar(); return load(); }).catch((e) => say(e.message, true));

@@ -6,7 +6,12 @@
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
+<header id="chrome" class="top"></header>
 <div id="app"></div>
+<div id="profile-actions" role="dialog" popover></div>
+<dialog id="news-preview" class="reader-popup" aria-labelledby="news-title"></dialog>
+<dialog id="mod-preview" class="reader-popup" aria-labelledby="catalog-title"></dialog>
+<div id="rail-tooltip" role="tooltip" hidden></div>
 <div id="toast" role="status" aria-live="polite"></div>
 <div id="drop" hidden><b>Drop the mod ZIP to install it</b></div>
 <dialog id="dialog"></dialog>

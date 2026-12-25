@@ -11,6 +11,8 @@ sealed class Bridge
     readonly Action<object> _send;
     readonly Releases _releases;
     readonly Backups _backups;
+    readonly SteamNews _steamNews = new();
+    readonly PlayHistory _playHistory;
     readonly Installer _installer;
     readonly Resets _resets;
     readonly SemaphoreSlim _one = new(1, 1);
@@ -30,6 +32,7 @@ sealed class Bridge
         _updated = args.Contains(Updater.Done);
         _releases = new Releases(env, null, sourcesFile);
         _backups = new Backups(env);
+        _playHistory = new PlayHistory(env);
         // The exe that did the update needs a moment to close.
         _ = Task.Run(async () => { await Task.Delay(_updated ? 5000 : 0); await _one.WaitAsync(); try { _releases.RemoveOldLaunchers(); } finally { _one.Release(); } });
         _installer = new Installer(env, _releases, _backups);
@@ -51,7 +54,28 @@ sealed class Bridge
             string A(string name) => m.Str(name) ?? "";
 
             // Windows dialogs must run on the window's own thread.
+            if (_window is MainForm window)
+            {
+                switch (cmd)
+                {
+                    case "windowMinimize": window.Minimize(); return;
+                    case "windowMaximize": window.ToggleMaximized(); return;
+                    case "windowClose": window.Close(); return;
+                }
+            }
             if (cmd == "chooseFolder") { ChooseFolder(); _send(new { id, ok = true }); return; }
+            if (cmd == "steamNews")
+            {
+                var news = await _steamNews.Get(Lang.Shown);
+                _send(new { id, ok = true, result = news });
+                return;
+            }
+            if (cmd == "openSteamNews")
+            {
+                Shell(SteamNews.Link(A("article"), Lang.Shown));
+                _send(new { id, ok = true });
+                return;
+            }
             if (cmd == "pickZip")
             {
                 using var d = new OpenFileDialog { Title = T("Choose a mod ZIP"), Filter = "Mod ZIP (*.zip)|*.zip" };
@@ -59,11 +83,9 @@ sealed class Bridge
                 files = [d.FileName];
                 cmd = "dropZip";
             }
-            if (cmd == "running") { _send(new { id, ok = true, result = _env.IsGameRunning() }); return; }
-
             object? result = null;
             await _one.WaitAsync();
-            var changes = cmd is not ("state" or "texts" or "checkLauncher" or "log" or "settings" or "open" or "dropZip" or "copyReport" or "hideReport" or "needs" or "profileCode");
+            var changes = cmd is not ("running" or "state" or "texts" or "checkLauncher" or "log" or "settings" or "open" or "dropZip" or "copyReport" or "hideReport" or "needs" or "profileCode" or "modVersions");
             if (changes) Interlocked.Increment(ref _busy);
             try { result = await Task.Run(() => Run(cmd, A, m, files)); }
             finally { if (changes) Interlocked.Decrement(ref _busy); _one.Release(); }
@@ -87,10 +109,37 @@ sealed class Bridge
     Report Report => new(_env, G);
     Profiles Profiles => new(_env, G, Mods, _backups);
 
+    string CurrentProfile()
+    {
+        if (_game == null) return "1";
+        try { return Profiles.ActiveId; }
+        catch (UserError) { return "1"; }
+    }
+
+    void SavePlayTime()
+    {
+        if (_game is { } game) _playHistory.Collect(game, CurrentProfile(), _env.IsGameRunning());
+    }
+
+    async Task<Release> FindRelease(List<Release> catalog, string mod, string version)
+    {
+        var offer = catalog.FirstOrDefault(r => r.Id == mod) ?? throw new UserError(T("This mod is no longer available on GitHub."));
+        if (version == "" || offer.Version == version) return offer;
+        return (await _releases.Versions(offer)).FirstOrDefault(r => r.Version == version)
+            ?? throw new UserError(T("This mod version is no longer available."));
+    }
+
     async Task<object?> Run(string cmd, Func<string, string> a, JsonElement m, List<string> files)
     {
         switch (cmd)
         {
+            case "running":
+            {
+                var running = _env.IsGameRunning();
+                var profile = CurrentProfile();
+                var playSeconds = _game is { } game ? _playHistory.Collect(game, profile, running) : 0;
+                return new { running, playSeconds };
+            }
             case "state": return await State(m.TryGetProperty("refresh", out var r) && r.ValueKind == JsonValueKind.True);
             case "texts": return Language();
             case "language": Lang.Save(_env, a("to")); return Language();
@@ -122,8 +171,10 @@ sealed class Bridge
             {
                 var options = Options.Load(_env);
                 // The game may be running already, then its saves are in use.
-                var daily = options.DailyBackup && !_env.IsGameRunning() && _backups.Daily() != null;
+                var running = _env.IsGameRunning();
+                var daily = options.DailyBackup && !running && _backups.Daily() != null;
                 Shell($"steam://rungameid/{Game.SteamAppId}");
+                if (!running && _game is { } game) _playHistory.Start(game, CurrentProfile());
                 if (options.CloseOnPlay) _ = Task.Delay(2500).ContinueWith(_ => _window.BeginInvoke(Application.Exit));
                 return new { saved = daily, close = options.CloseOnPlay };
             }
@@ -140,21 +191,35 @@ sealed class Bridge
             case "needs":
             {
                 var store = (await _releases.Mods(false)).Mods;
+                var installed = a("profile") == "" ? null : Profiles.ModsIn(a("profile"), Mods.List());
                 ModZip need;
                 if (a("mod") == "") need = Mods.Inspect(_zip ?? throw new UserError(T("Choose the ZIP again.")));
                 else
                 {
-                    var release = store.FirstOrDefault(x => x.Id == a("mod")) ?? throw new UserError(T("This mod is no longer available on GitHub."));
+                    var release = await FindRelease(store, a("mod"), a("version"));
                     need = Mods.Inspect(await _releases.Download(release));
                 }
-                return await Needs(need, store);
+                return await Needs(need, store, installed);
             }
+            case "installProfile": return await InstallProfile(a("profile"), a("mod"), m);
             case "install":
             {
-                var release = (await _releases.Mods(false)).Mods.FirstOrDefault(x => x.Id == a("mod")) ?? throw new UserError(T("This mod is no longer available on GitHub."));
+                var release = await FindRelease((await _releases.Mods(false)).Mods, a("mod"), a("version"));
                 _env.RequireGameClosed();
+                var zip = await _releases.Download(release);
+                if (a("version") != "" && Mods.List().FirstOrDefault(x => x.Id == release.Id) is { } installed &&
+                    Util.CompareVersions(release.Version, installed.Version) < 0)
+                    BackupForParts("Before going back to an older version of ", release.Id);
                 var deps = await InstallNeeds(m);
-                return new { mod = Mods.Install(await _releases.Download(release), release.Id), deps };
+                return new { mod = Mods.Install(zip, release.Id), deps };
+            }
+            case "modVersions":
+            {
+                var catalog = (await _releases.Mods(false)).Mods;
+                var offer = catalog.FirstOrDefault(r => r.Id == a("mod"));
+                if (offer == null) return Array.Empty<object>();
+                var versions = await _releases.Versions(offer);
+                return versions.Select(r => new { r.Id, r.Version, r.Title, r.Experimental, r.Community }).ToList();
             }
             case "apply":
             {
@@ -180,17 +245,24 @@ sealed class Bridge
                 var safe = BackupForParts("Before going back to an older version of ", a("mod"));
                 return new { mod = Mods.GoBack(a("mod")), safe };
             }
-            case "profileNew": return Profiles.Create(a("name"), m.GetProperty("allOff").GetBoolean());
-            case "profileUse": return Profiles.Switch(a("profile"));
+            case "profileNew": SavePlayTime(); return Profiles.Create(a("name"), m.GetProperty("allOff").GetBoolean());
+            case "profileDuplicate": return Profiles.Duplicate(a("profile"), a("name"));
+            case "profileUse": SavePlayTime(); return Profiles.Switch(a("profile"));
             case "profileRename": return Profiles.Rename(a("profile"), a("name"));
-            case "profileDelete": Profiles.Delete(a("profile")); return null;
+            case "profileDelete":
+            {
+                SavePlayTime();
+                var change = Profiles.Delete(a("profile"), a("replacement"));
+                _playHistory.Forget(G, a("profile"));
+                return change;
+            }
             case "profileCode":
             {
                 var code = Profiles.Code(a("profile"));
                 _window.Invoke(() => Clipboard.SetText(code));
                 return code;
             }
-            case "profileImport": return Profiles.Import(a("code"));
+            case "profileImport": SavePlayTime(); return Profiles.Import(a("code"));
             case "settings": return Mods.Settings(a("mod"), ForMods);
             case "saveSettings": Mods.SaveSettings(a("mod"), m.GetProperty("values"), ForMods); return null;
             case "remove":
@@ -233,9 +305,6 @@ sealed class Bridge
         var backups = _backups.List().Select(b => new { b.Id, time = b.Time, reason = Backups.ReasonText(b.Reason), b.Files, b.Bytes,
             saves = b.Saves.Select(x => new { name = x.Name, bytes = x.Bytes }) }).ToList();
         var version = Application.ProductVersion;
-        if (_game is not { } g || !Game.IsGame(g.Root))
-            return new { version, game = (string?)null, backups, running = false };
-
         var store = new Store([], []);
         var kitLatest = "";
         var offline = "";
@@ -251,6 +320,11 @@ sealed class Bridge
             catch (UserError) { } // Mods matter more than this hint.
         if (offline == "") offline = _releases.Problem; // Older lists are shown then.
 
+        var catalogue = store.Mods.Select(s => new { s.Id, s.Version, s.Title, s.Summary, s.Experimental, s.Author, s.Repo, s.Community, s.News, s.Downloads, s.Published, s.Builds, s.Coop });
+        var launcherUpdate = Util.CompareVersions(launcher, version) > 0 ? launcher : "";
+        if (_game is not { } g || !Game.IsGame(g.Root))
+            return new { version, launcherUpdate, game = (string?)null, backups, running = false, store = catalogue, store.Missing, offline, mods = Array.Empty<Mod>() };
+
         var updated = _updated;
         _updated = false;
         var kit = Installer.ModKitState(g);
@@ -259,14 +333,16 @@ sealed class Bridge
         try { if (Profiles.List(mods) is { } p) profiles = new { active = p.Active, all = p.All }; }
         catch (UserError e) { profiles = new { problem = e.Message }; } // The mods still work.
         var running = _env.IsGameRunning();
+        var playSeconds = _playHistory.Collect(g, CurrentProfile(), running);
         var run = running ? null : Report.Last(mods);
         return new
         {
             version,
-            launcherUpdate = Util.CompareVersions(launcher, version) > 0 ? launcher : "",
+            launcherUpdate,
             updated,
             game = g.Root,
             running,
+            playSeconds,
             run,
             runHidden = run == null || (File.Exists(HiddenFile) && File.ReadAllText(HiddenFile) == run.Id),
             reset = _resets.List(g).FirstOrDefault(),
@@ -276,7 +352,7 @@ sealed class Bridge
             mods,
             profiles,
             older = Mods.Older(mods).ToDictionary(o => o.Key, o => o.Value.Version),
-            store = store.Mods.Select(s => new { s.Id, s.Version, s.Title, s.Summary, s.Experimental, s.Author, s.Repo, s.Community, s.News, s.Downloads, s.Published, s.Builds, s.Coop }),
+            store = catalogue,
             gameBuild = g.Build,
             options = Options.Load(_env),
             missing = store.Missing,
@@ -300,9 +376,9 @@ sealed class Bridge
     /// What a mod needs from "requires" that is not installed in a fitting version: mods from the list that come with it,
     /// mods that are nowhere to be found, and installed mods that are off. Looks into the needed mods too.
     /// </summary>
-    async Task<object> Needs(ModZip info, List<Release> store)
+    async Task<object> Needs(ModZip info, List<Release> store, List<Mod>? installed = null)
     {
-        var installed = Mods.List();
+        installed ??= Mods.List();
         var add = new List<Release>();
         var lost = new List<object>();
         var off = new List<string>();
@@ -331,23 +407,50 @@ sealed class Bridge
         };
     }
 
+    static IEnumerable<string> RequestedIds(JsonElement m, string name) =>
+        m.TryGetProperty(name, out var e) && e.ValueKind == JsonValueKind.Array
+            ? e.EnumerateArray().Select(x => x.GetString() ?? "").Where(ModFolder.IsId) : [];
+
+    async Task<object> InstallProfile(string profile, string id, JsonElement request)
+    {
+        _env.RequireGameClosed();
+        var installed = Profiles.ModsIn(profile, Mods.List());
+        var store = (await _releases.Mods(false)).Mods;
+        var releases = RequestedIds(request, "deps").Reverse().Append(id).Distinct()
+            .Select(mod => store.FirstOrDefault(r => r.Id == mod) ?? throw new UserError(T("This mod is no longer available on GitHub.")))
+            .Where(r => !installed.Any(m => m.Id == r.Id && Util.CompareVersions(m.Version, r.Version) >= 0)).ToList();
+        var downloads = new List<(Release Release, string Path)>();
+        foreach (var release in releases)
+        {
+            var path = await _releases.Download(release);
+            if (Mods.Inspect(path).Id != release.Id)
+                throw new UserError(T("The download does not contain the selected mod."));
+            downloads.Add((release, path));
+        }
+        _env.RequireGameClosed();
+        foreach (var (release, path) in downloads)
+            Mods.Install(path, release.Id, enableNew: false);
+        var enable = downloads.Select(x => x.Release.Id).Concat(RequestedIds(request, "deps"))
+            .Concat(RequestedIds(request, "turnOn")).Append(id);
+        var ask = Profiles.EnableInstalled(profile, enable);
+        return new { ask };
+    }
+
     /// <summary>Installs the needed mods the player agreed to ("deps", ids from the list) and turns on needed mods that are off ("turnOn").</summary>
     async Task<object> InstallNeeds(JsonElement m)
     {
         var store = (await _releases.Mods(false)).Mods;
         var done = new List<string>();
         var ask = new List<string>();
-        static IEnumerable<string> Ids(JsonElement m, string name) => m.TryGetProperty(name, out var e) && e.ValueKind == JsonValueKind.Array
-            ? e.EnumerateArray().Select(x => x.GetString() ?? "").Where(ModFolder.IsId) : [];
         // The deepest needs come last in the list, and are installed first.
-        foreach (var id in Ids(m, "deps").Reverse())
+        foreach (var id in RequestedIds(m, "deps").Reverse())
         {
             var r = store.FirstOrDefault(x => x.Id == id) ?? throw new UserError(T("This mod is no longer available on GitHub."));
             var mod = Mods.Install(await _releases.Download(r), r.Id);
             done.Add(mod.Name);
             if (!mod.On && mod.ChangesCode) ask.Add(mod.Name);
         }
-        foreach (var id in Ids(m, "turnOn"))
+        foreach (var id in RequestedIds(m, "turnOn"))
         {
             var mod = Mods.List().FirstOrDefault(x => x.Id == id);
             if (mod == null || mod.On || mod.Blocked) continue;

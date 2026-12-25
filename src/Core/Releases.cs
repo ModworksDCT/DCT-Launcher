@@ -204,6 +204,15 @@ public sealed partial class Releases
         return new Store(mods, missing);
     }
 
+    public async Task<List<Release>> Versions(Release offered)
+    {
+        var source = new Source(offered.Repo, offered.Author, [offered.Id]);
+        var versions = new List<Release>();
+        Parse(await Fetch(source, false), source, versions: versions);
+        return [.. versions.DistinctBy(r => r.Version)
+            .OrderByDescending(r => r.Version, Comparer<string>.Create(Util.CompareVersions))];
+    }
+
     async Task<List<Source>> Sources(bool refresh)
     {
         if (_sourcesFile == null)
@@ -344,7 +353,7 @@ public sealed partial class Releases
     }
 
     /// <summary>Newest release per id; a pre-release only counts if there is no finished one. Tags are "Id-v1.2.3", or "v1.2.3" when the repo holds one thing (soleId).</summary>
-    public static List<Release> Parse(string json, Source source, string? soleId = null, string? asset = null)
+    public static List<Release> Parse(string json, Source source, string? soleId = null, string? asset = null, List<Release>? versions = null)
     {
         var best = new Dictionary<string, Release>(StringComparer.OrdinalIgnoreCase);
         var news = new Dictionary<string, List<News>>(StringComparer.OrdinalIgnoreCase);
@@ -372,10 +381,11 @@ public sealed partial class Releases
                 var pre = r.TryGetProperty("prerelease", out var p) && p.ValueKind == JsonValueKind.True;
                 var published = r.TryGetProperty("published_at", out var at) && at.ValueKind == JsonValueKind.String && at.TryGetDateTime(out var t) ? t.ToUniversalTime() : default;
                 all.Add(new News(version, Changes(r.Str("body") ?? ""), published, pre));
-                if (best.TryGetValue(id, out var old) &&
-                    (old.Experimental == pre ? Util.CompareVersions(old.Version, version) >= 0 : pre)) continue;
+                var newest = !best.TryGetValue(id, out var old) ||
+                    (old.Experimental == pre ? Util.CompareVersions(old.Version, version) < 0 : !pre);
+                if (!newest && versions == null) continue;
                 var title = Regex.Replace(r.Str("name") ?? id, @"\s*[-–]?\s*v?\d+\.\d+(\.\d+)?.*$", "").Trim();
-                best[id] = new Release(id, version, Short(title == "" ? id : title, 60), Short(Summary(r.Str("body") ?? ""), 240),
+                var entry = new Release(id, version, Short(title == "" ? id : title, 60), Short(Summary(r.Str("body") ?? ""), 240),
                     pre, url, digest[7..].ToLowerInvariant(), a.GetProperty("size").GetInt64(), r.Str("html_url") ?? "",
                     source.Repo, source.Author, source.Community)
                 {
@@ -383,6 +393,8 @@ public sealed partial class Releases
                     Builds = Builds(r.Str("body") ?? ""),
                     Coop = Coop.OfText(r.Str("body") ?? ""),
                 };
+                versions?.Add(entry);
+                if (newest) best[id] = entry;
             }
         }
         return [.. best.Values.Select(r => r with { Downloads = downloads.GetValueOrDefault(r.Id), News = [.. news[r.Id].Where(n => Util.CompareVersions(n.Version, r.Version) <= 0)

@@ -11,11 +11,11 @@ namespace DctLauncher;
 public sealed record ProfileMod(bool Waiting, string? Config, bool Gone = false);
 
 /// <param name="Order">The text of load_order.txt, with the player's own comments.</param>
-public sealed record Profile(string Id, string Name, string Order, Dictionary<string, ProfileMod> Mods);
+public sealed record Profile(string Id, string Name, string Order, Dictionary<string, ProfileMod> Mods, bool Shared = false);
 
 /// <param name="On">How many mods are on in it.</param>
 /// <param name="LosesParts">Mods with new hardware parts or buildables that are on now and would go off.</param>
-public sealed record ProfileInfo(string Id, string Name, int On, List<string> LosesParts);
+public sealed record ProfileInfo(string Id, string Name, int On, List<string> LosesParts, bool Shared = false);
 
 /// <param name="Ask">Mods that stay off because their code patches need permission again.</param>
 /// <param name="Missing">Mods of a shared profile that are not installed, with the version the other player had.</param>
@@ -57,6 +57,41 @@ public sealed class Profiles(Env env, Game game, ModFolder mods, Backups backups
     }
 
     void Write(Data d) => Util.WriteText(FileName, JsonSerializer.Serialize(d, Json));
+    public string ActiveId => Read()?.Active ?? "1";
+
+    public List<Mod> ModsIn(string id, List<Mod> installed)
+    {
+        var data = Read();
+        if (id == (data?.Active ?? "1")) return installed;
+        var (order, _) = Wanted(Find(data, id), installed);
+        return [.. installed.Select(m => m with { On = IsOnIn(m, order) })];
+    }
+
+    static bool IsOnIn(Mod m, LoadOrder order) => order.IsOn(m.Id) && !m.Blocked && (!m.OnlyPatches || m.Approved);
+
+    public List<string> EnableInstalled(string id, IEnumerable<string> ids)
+    {
+        env.RequireGameClosed();
+        var installed = mods.List();
+        var inProfile = ModsIn(id, installed);
+        var requested = ids.ToHashSet(StringComparer.Ordinal);
+        var enable = inProfile.Where(m => requested.Contains(m.Id) && !m.On && !m.Blocked).ToList();
+        var ready = enable.Where(m => !Waits(m)).ToList();
+        var ask = enable.Where(Waits).Select(m => m.Name).ToList();
+        if (ready.Count == 0) return ask;
+        var data = Read();
+        if (id == (data?.Active ?? "1"))
+        {
+            mods.Apply(ready.ToDictionary(m => m.Id, _ => true), null);
+            return ask;
+        }
+
+        var target = Find(data, id);
+        var order = new LoadOrder(game.Mods, target.Order);
+        foreach (var m in ready) order.Set(m.Id, true);
+        Write(data! with { Profiles = [.. data.Profiles.Select(p => p.Id == id ? p with { Order = order.Text } : p)] });
+        return ask;
+    }
 
     /// <summary>The active profile and all of them, or null if the player has none.</summary>
     public (string Active, List<ProfileInfo> All)? List(List<Mod> installed)
@@ -64,9 +99,9 @@ public sealed class Profiles(Env env, Game game, ModFolder mods, Backups backups
         if (Read() is not { } d) return null;
         return (d.Active, [.. d.Profiles.Select(p =>
         {
-            if (p.Id == d.Active) return new ProfileInfo(p.Id, p.Name, installed.Count(m => m.On), []);
+            if (p.Id == d.Active) return new ProfileInfo(p.Id, p.Name, installed.Count(m => m.On), [], p.Shared);
             var (order, _) = Wanted(p, installed);
-            return new ProfileInfo(p.Id, p.Name, installed.Count(m => !m.Blocked && order.IsOn(m.Id) && !(m.OnlyPatches && Waits(m))), LosesParts(order, installed));
+            return new ProfileInfo(p.Id, p.Name, installed.Count(m => !m.Blocked && order.IsOn(m.Id) && !(m.OnlyPatches && Waits(m))), LosesParts(order, installed), p.Shared);
         })]);
     }
 
@@ -141,12 +176,25 @@ public sealed class Profiles(Env env, Game game, ModFolder mods, Backups backups
         return Use(Leave(d, installed), to, installed);
     }
 
+    /// <summary>Copies a profile's load order and settings without switching profiles.</summary>
+    public string Duplicate(string sourceId, string name)
+    {
+        env.RequireGameClosed();
+        var installed = mods.List();
+        var d = Read() is { } old ? Leave(old, installed) : new Data("1", [Now("1", T("Default"), installed)]);
+        var source = Find(d, sourceId);
+        name = Name(name, d.Profiles);
+        var id = (d.Profiles.Max(p => int.TryParse(p.Id, out var n) ? n : 0) + 1).ToString();
+        Write(d with { Profiles = [.. d.Profiles, source with { Id = id, Name = name, Shared = false }] });
+        return name;
+    }
+
     /// <summary>Writes what is in the game now into the active profile.</summary>
     Data Leave(Data d, List<Mod> installed) => d with
     {
         Profiles = [.. d.Profiles.Select(p => p.Id != d.Active ? p : Now(p.Id, p.Name, installed) is var now
             // Settings of mods that are not installed at the moment stay in the profile.
-            ? now with { Mods = p.Mods.Where(m => !now.Mods.ContainsKey(m.Key))
+            ? now with { Shared = p.Shared, Mods = p.Mods.Where(m => !now.Mods.ContainsKey(m.Key))
                 .Select(m => KeyValuePair.Create(m.Key, m.Value with { Gone = true })).Concat(now.Mods).ToDictionary() } : p)],
     };
 
@@ -190,9 +238,9 @@ public sealed class Profiles(Env env, Game game, ModFolder mods, Backups backups
     public string Rename(string id, string name)
     {
         env.RequireGameClosed();
-        var d = Read();
+        var d = Read() ?? new Data("1", [Now("1", T("Default"), mods.List())]);
         var p = Find(d, id);
-        name = Name(name, d!.Profiles.Where(x => x.Id != id));
+        name = Name(name, d.Profiles.Where(x => x.Id != id));
         Write(d with { Profiles = [.. d.Profiles.Select(x => x == p ? x with { Name = name } : x)] });
         return name;
     }
@@ -276,17 +324,23 @@ public sealed class Profiles(Env env, Game game, ModFolder mods, Backups backups
                 config = mods.ConfigWith(m.Id, config, s.Settings ?? []);
             return new ProfileMod(false, config);
         });
-        var added = new Profile(id, name, order.Text, profileMods);
+        var added = new Profile(id, name, order.Text, profileMods, Shared: true);
         var missing = shared.Mods.Where(m => !usable.ContainsKey(m.Id)).Select(m => m with { Settings = null }).ToList();
         return Use(d with { Profiles = [.. d.Profiles, added] }, added, installed) with { Missing = missing };
     }
 
-    public void Delete(string id)
+    public ProfileChange? Delete(string id, string replacement = "")
     {
         env.RequireGameClosed();
         var d = Read();
         var p = Find(d, id);
-        if (d!.Active == id) throw new UserError(T("Switch to another profile first."));
-        Write(d with { Profiles = [.. d.Profiles.Where(x => x != p)] });
+        var remaining = d! with { Profiles = [.. d.Profiles.Where(x => x != p)] };
+        if (d.Active == id)
+        {
+            if (replacement == "") throw new UserError(T("Switch to another profile first."));
+            return Use(remaining, Find(remaining, replacement), mods.List());
+        }
+        Write(remaining);
+        return null;
     }
 }
