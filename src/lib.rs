@@ -10,10 +10,13 @@ pub mod lang;
 pub mod mods;
 pub mod options;
 pub mod profiles;
+#[cfg(not(windows))]
+pub mod proton;
 pub mod releases;
 pub mod report;
 pub mod resets;
 pub mod settings;
 pub mod ui;
 pub mod updater;
+#[cfg_attr(not(windows), path = "linux.rs")]
 pub mod win;

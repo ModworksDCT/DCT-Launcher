@@ -109,8 +109,15 @@ impl Core {
         };
         let saved = read_text(&core.game_file()).ok().map(|x| PathBuf::from(x.trim())).filter(|p| Game::is_game(p));
         let path = game.or(saved).or_else(Game::find).filter(|p| Game::is_game(p));
-        *core.game.lock().unwrap() = path.map(|p| Game::new(full(&p)));
+        if let Some(p) = path {
+            core.use_game(Game::new(full(&p)));
+        }
         core
+    }
+
+    fn use_game(&self, g: Game) {
+        self.env.game_is(&g);
+        *self.game.lock().unwrap() = Some(g);
     }
 
     fn game_file(&self) -> PathBuf {
@@ -135,7 +142,7 @@ impl Core {
         if !Game::is_game(folder) {
             return user(t("DataCenter Tycoon is not in this folder. In Steam, right-click the game and choose Manage, then Browse local files."));
         }
-        *self.game.lock().unwrap() = Some(Game::new(folder));
+        self.use_game(Game::new(folder));
         Ok(write_text(&self.game_file(), &folder.to_string_lossy())?)
     }
 
@@ -216,26 +223,55 @@ impl Core {
         updater::start(&self.releases.download(&latest)?, &self.args)
     }
 
-    /// Returns whether saves were backed up, and whether the launcher closes now.
-    pub fn play(&self) -> Res<(bool, bool)> {
+    /// Proton has to let UE4SS load. False if that is not possible yet, because the game never ran.
+    #[cfg(not(windows))]
+    fn let_mods_load(&self) -> Res<bool> {
+        let g = self.game()?;
+        Ok((self.env.is_game_running)() || installer::ue4ss_state(&g)?.state != State::Ok || crate::proton::set_loader(&g, true)?)
+    }
+    #[cfg(windows)]
+    fn let_mods_load(&self) -> Res<bool> {
+        Ok(true)
+    }
+
+    /// After UE4SS is gone, Proton does not need the setting any more. It does no harm, so this may fail.
+    fn forget_loader(&self) {
+        #[cfg(not(windows))]
+        if let Ok(g) = self.game() && !g.win64().join("dwmapi.dll").exists() {
+            _ = crate::proton::set_loader(&g, false);
+        }
+    }
+
+    /// Returns whether saves were backed up, whether the launcher closes now, and whether mods will load.
+    pub fn play(&self) -> Res<(bool, bool, bool)> {
         let options = Options::load(&self.env);
         // The game may be running already, then its saves are in use.
         let saved = options.daily_backup && !(self.env.is_game_running)() && self.backups.daily()?.is_some();
+        let loads = self.let_mods_load()?;
         win::open(format!("steam://rungameid/{STEAM_APP_ID}"))?;
-        Ok((saved, options.close_on_play))
+        Ok((saved, options.close_on_play, loads))
     }
 
     pub fn setup(&self, step: &dyn Fn(i32)) -> Res<()> {
-        self.installer.install(&self.game()?, step)
+        self.installer.install(&self.game()?, step)?;
+        // For players who start the game in Steam. "Play" tries it again and says what is wrong.
+        _ = self.let_mods_load();
+        Ok(())
     }
     pub fn remove_support(&self) -> Res<bool> {
-        self.installer.remove(&self.game()?)
+        let gone = self.installer.remove(&self.game()?)?;
+        self.forget_loader();
+        Ok(gone)
     }
     pub fn reset(&self) -> Res<bool> {
-        self.resets.create(&self.game()?)
+        let saved = self.resets.create(&self.game()?)?;
+        self.forget_loader();
+        Ok(saved)
     }
     pub fn undo_reset(&self, id: &str) -> Res<()> {
-        self.resets.restore(&self.game()?, id)
+        self.resets.restore(&self.game()?, id)?;
+        _ = self.let_mods_load();
+        Ok(())
     }
 
     // Mods -------------------------------------------------------------------------------

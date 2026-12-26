@@ -32,6 +32,7 @@ pub fn start(new_exe: &Path, args: &[String]) -> Res<()> {
     if fs::write(&probe, "").and_then(|_| fs::remove_file(&probe)).is_err() {
         return user(t("The launcher can't change files in its own folder. Move it to another folder, or download the new version by hand."));
     }
+    win::make_runnable(new_exe)?;
     let pid = std::process::id();
     let ready = win::new_event(&event_name(pid));
     let rest: Vec<_> = args.iter().filter(|a| *a != DONE).cloned().collect();

@@ -101,7 +101,11 @@ impl Resets {
         }
         for (_, to) in &aside {
             if remove(to).is_err() {
-                return user(tf("Mods and tools are out of the game, but Windows kept some files. Delete this folder by hand: {0}", &[&to.display()]));
+                return user(if cfg!(windows) {
+                    tf("Mods and tools are out of the game, but Windows kept some files. Delete this folder by hand: {0}", &[&to.display()])
+                } else {
+                    tf("Mods and tools are out of the game, but some files could not be deleted. Delete this folder by hand: {0}", &[&to.display()])
+                });
             }
         }
         Ok(())
@@ -154,7 +158,8 @@ fn remove(path: &Path) -> io::Result<()> {
     let all = if path.is_dir() { files(path)? } else { vec![path.to_path_buf()] };
     for f in all {
         let mut p = f.metadata()?.permissions();
-        if p.readonly() {
+        // Linux deletes such files anyway.
+        if cfg!(windows) && p.readonly() {
             #[allow(clippy::permissions_set_readonly_false)] // On Windows this only clears the read-only mark.
             p.set_readonly(false);
             fs::set_permissions(&f, p)?;

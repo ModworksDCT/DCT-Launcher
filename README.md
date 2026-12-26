@@ -1,6 +1,6 @@
 # ModRack Launcher
 
-A Windows app that gets DataCenter Tycoon ready for mods and manages them. Unofficial community project. Up to version 0.10 it was called DCT Launcher.
+An app for Windows and Linux that gets DataCenter Tycoon ready for mods and manages them. Unofficial community project. Up to version 0.10 it was called DCT Launcher.
 
 - Finds the game through Steam and installs UE4SS 4.0.0 and the [DCT ModKit](https://github.com/ModworksDCT/DCTModKit)
 - Installs and updates mods from [DCT-Mods](https://github.com/ModworksDCT/DCT-Mods) and from approved community projects, or from a ZIP you drop into the window
@@ -26,10 +26,25 @@ This is an early version. Back up your saves before you rely on it.
 2. Start it. No installation is needed, and you can put the file anywhere.
 3. Choose **Install mod support**, then pick mods under **Get mods**.
 
-Needs 64-bit Windows 10 or 11 and the Steam version of DataCenter Tycoon.
+Needs 64-bit Windows 10 or 11 and the Steam version of DataCenter Tycoon. For Linux, see [below](#linux).
 
 The app is not signed, so Windows may show "Windows protected your PC". Compare the checksum on the release page
 first, or build the app yourself. Then choose **More info** and **Run anyway**.
+
+## Linux
+
+The launcher runs natively on 64-bit Linux, with X11 or Wayland. The game itself runs in Proton, as Steam sets it up.
+
+1. Start the game once through Steam and close it again, so Proton creates its folder.
+2. Get `ModRack-Launcher-linux-x86_64` from the release page if the release has one, or [build it yourself](#build).
+3. Make it runnable with `chmod +x ModRack-Launcher-linux-x86_64` and start it.
+
+- Steam is found as a normal package, as Flatpak and as Snap.
+- Proton only loads UE4SS after a setting. The launcher makes it when you install mod support, and checks it with every **Play**.
+  If you delete the Proton folder or start the game without the launcher, you can also set the launch options in Steam to
+  `WINEDLLOVERRIDES="dwmapi=n,b" %command%`.
+- With Wayland, dropping a ZIP into the window may not work. Use **Add a ZIP** instead.
+- Choosing files needs an XDG desktop portal, which common desktops bring along.
 
 ## Updates
 
@@ -57,7 +72,7 @@ Authors can say whether their mod works in co-op. **Get mods** and **My mods** s
 
 ## Language
 
-The launcher speaks English, German and Japanese. It starts in the language of Windows, and you can change that under **Settings**.
+The launcher speaks English, German and Japanese. It starts in the language of your system, and you can change that under **Settings**.
 Mods show their descriptions and settings in your language if their authors added it, otherwise in English.
 
 To add a language, copy [de.json](lang/de.json) to a file named after the language code, such as `fr.json`,
@@ -77,6 +92,9 @@ Modders describe them in `mod.json`: see [Settings for players](https://github.c
 | `Documents\ModRack Launcher` | Backups, removed and replaced mods, copies from **Remove everything** |
 | `%LOCALAPPDATA%\ModRack Launcher` | Downloads and settings |
 
+On Linux, the last two are `ModRack Launcher` in your documents folder and in `~/.local/share`. The launcher also adds one entry for
+`dwmapi` to `user.reg` in the Proton folder of the game (`steamapps/compatdata/5458740/pfx`). It goes when you remove mod support.
+
 - Original game files are never changed. Saves are only written when you restore a backup.
 - Nothing is changed while the game runs.
 - Downloads come from GitHub and are only used if their SHA-256 checksum matches.
@@ -85,14 +103,16 @@ Modders describe them in `mod.json`: see [Settings for players](https://github.c
 
 ## Build
 
-The launcher is written in Rust, window included ([egui](https://github.com/emilk/egui)). Needs [Rust](https://rustup.rs) with the MSVC toolchain.
+The launcher is written in Rust, window included ([egui](https://github.com/emilk/egui)). Needs [Rust](https://rustup.rs), on Windows with the MSVC toolchain, on Linux with a C compiler.
 
 ```powershell
 cargo build --release
 cargo test
 ```
 
-The exe is `target\release\ModRack-Launcher.exe`.
+The exe is `target\release\ModRack-Launcher.exe`, on Linux `target/release/ModRack-Launcher`. A Linux build only runs on systems with
+the same or a newer glibc, so build releases on an old distribution, and name the file `ModRack-Launcher-linux-x86_64`: the launcher looks
+for that name when it updates itself.
 
 The tests use made-up game folders in your temp directory and real downloads. One of them clicks through the whole window:
 set `UI_PICTURES` to a folder to get a picture of every page.

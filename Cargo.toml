@@ -22,10 +22,19 @@ rfd = { version = "0.18", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.11"
-ureq = { version = "3", default-features = false, features = ["native-tls"] }
+ureq = { version = "3", default-features = false }
 zip = { version = "9", default-features = false, features = ["deflate"] }
 
-[dependencies.windows-sys]
+[target.'cfg(windows)'.dependencies]
+ureq = { version = "3", default-features = false, features = ["native-tls"] }
+
+# rustls, so the launcher does not depend on the OpenSSL version of a distribution.
+[target.'cfg(not(windows))'.dependencies]
+eframe = { version = "0.38", default-features = false, features = ["wayland", "x11"] }
+rfd = { version = "0.18", default-features = false, features = ["wayland", "xdg-portal"] }
+ureq = { version = "3", default-features = false, features = ["platform-verifier", "rustls"] }
+
+[target.'cfg(windows)'.dependencies.windows-sys]
 version = "0.61"
 features = [
     "Win32_Foundation", "Win32_Globalization", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Com",

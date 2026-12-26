@@ -100,7 +100,7 @@ impl Report<'_> {
     /// Unreal writes a folder for every crash, next to the saves.
     fn crashed(&self, started: &str) -> bool {
         let Ok(start) = NaiveDateTime::parse_from_str(started, "%Y-%m-%d %H:%M:%S") else { return false };
-        let all = self.env.saves_dir.parent().and_then(|p| dirs(&p.join("Crashes")).ok()).unwrap_or_default();
+        let all = self.env.saves_dir().parent().and_then(|p| dirs(&p.join("Crashes")).ok()).unwrap_or_default();
         all.iter().filter(|d| name_of(d).starts_with("UECC-")).any(|d| {
             let after = d.metadata().and_then(|m| m.created()).is_ok_and(|c| DateTime::<Local>::from(c).naive_local() >= start);
             // "Ensure" is a report about something odd. The game goes on after it.
@@ -113,7 +113,7 @@ impl Report<'_> {
         let run = self.last(mods)?;
         let or = |v: String| if v.is_empty() { "(unknown version)".to_string() } else { v };
         let (kit, ue) = (or(installer::modkit_state(self.game)?.version), or(installer::ue4ss_state(self.game)?.version));
-        let mut b = format!("ModRack Launcher {launcher}, DCT ModKit {kit}, UE4SS {ue}, Windows {}\n", win::windows_build());
+        let mut b = format!("ModRack Launcher {launcher}, DCT ModKit {kit}, UE4SS {ue}, {}\n", win::system());
         b += &run.as_ref().map_or("The game has not run with mods yet.\n".into(), |r| {
             format!("Last game ended {}{}.\n", r.ended.format("%Y-%m-%d %H:%M"), if r.crashed { " with a crash" } else { "" })
         });
@@ -150,7 +150,9 @@ impl Report<'_> {
 /// Finds a folder no matter which slashes are used.
 fn folder_regex(folder: &Path, more: &str) -> Regex {
     let parts: Vec<_> = folder.to_string_lossy().split(['\\', '/']).filter(|p| !p.is_empty()).map(regex::escape).collect();
-    Regex::new(&format!("(?i){}{more}", parts.join(r"[\\/]+"))).unwrap()
+    // In Linux a path starts with a slash, and the game sees it on the drive Z:.
+    let start = if cfg!(windows) { "" } else { r"(?:\bZ:)?[\\/]+" };
+    Regex::new(&format!("(?i){start}{}{more}", parts.join(r"[\\/]+"))).unwrap()
 }
 
 fn read(lines: &[String]) -> Option<Parsed> {

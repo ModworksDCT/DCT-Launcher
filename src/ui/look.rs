@@ -31,7 +31,7 @@ pub fn title(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name("title".into()))
 }
 
-/// Sofia Sans from the exe, and Yu Gothic from Windows for Japanese. For anything else eframe asks Windows.
+/// Sofia Sans from the exe, and Yu Gothic from Windows for Japanese. For anything else, and on Linux, eframe asks the system.
 pub fn fonts(ctx: &egui::Context) {
     let mut f = FontDefinitions { font_data: Default::default(), families: Default::default() };
     let own: [(&str, &'static [u8]); 6] = [
