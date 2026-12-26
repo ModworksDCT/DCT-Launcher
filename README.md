@@ -36,7 +36,7 @@ first, or build the app yourself. Then choose **More info** and **Run anyway**.
 The launcher runs natively on 64-bit Linux, with X11 or Wayland. The game itself runs in Proton, as Steam sets it up.
 
 1. Start the game once through Steam and close it again, so Proton creates its folder.
-2. Get `ModRack-Launcher-linux-x86_64` from the release page if the release has one, or [build it yourself](#build).
+2. Download `ModRack-Launcher-linux-x86_64` from the [latest release](https://github.com/ModworksDCT/DCT-Launcher/releases).
 3. Make it runnable with `chmod +x ModRack-Launcher-linux-x86_64` and start it.
 
 - Steam is found as a normal package, as Flatpak and as Snap.
