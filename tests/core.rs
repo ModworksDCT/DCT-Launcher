@@ -1095,10 +1095,14 @@ fn linux(root: &Path, game: &Game, mods: &ModFolder, zips: &Zips) {
     write(&reg, HEAD);
     ok(proton::set_loader(game, true).unwrap() && read(&reg).contains("native,builtin"), "proton: the setting goes into the folder of the game");
     ok(proton::set_loader(game, false).unwrap() && !read(&reg).contains("dwmapi"), "proton: and is taken out again");
+    let flat = root.join("home/.var/app/com.valvesoftware.Steam");
+    let steam = flat.join(".local/share/Steam");
+    write(steam.join("steamapps/libraryfolders.vdf"), format!("\"path\" \"{}\"\n\"path\" \"/mnt/games\"", root.join("home/Games").display()));
+    ok(game::libraries(&steam) == [steam.clone(), flat.join("Games"), root.join("home/Games"), "/mnt/games".into()], "flatpak: libraries in the home folder of Steam are found");
     let server = root.join("wine/wineserver64");
     write(&server, fs::read("/bin/sleep").unwrap());
     win::make_runnable(&server).unwrap();
-    let mut p = std::process::Command::new(&server).arg("1").env("WINEPREFIX", proton::prefix(game)).spawn().unwrap();
+    let mut p = std::process::Command::new(&server).arg("1").env("WINEPREFIX", "/seen/by/flatpak/steamapps/compatdata/5458740/pfx/").spawn().unwrap();
     let start = std::time::Instant::now();
     ok(proton::set_loader(game, true).unwrap() && start.elapsed() > Duration::from_millis(500) && read(&reg).contains("native,builtin"), "proton: waits until Wine has written its registry");
     p.wait().unwrap();

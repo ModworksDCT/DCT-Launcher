@@ -70,7 +70,15 @@ fn manifest(apps: &Path) -> PathBuf {
 pub fn libraries(steam: &Path) -> Vec<PathBuf> {
     let vdf = read_text(&steam.join("steamapps").join("libraryfolders.vdf")).unwrap_or_default();
     let more = Regex::new(r#""path"\s+"([^"]+)""#).unwrap();
-    std::iter::once(steam.to_path_buf()).chain(more.captures_iter(&vdf).map(|m| m[1].replace(r"\\", r"\").into())).collect()
+    let named = more.captures_iter(&vdf).map(|m| PathBuf::from(m[1].replace(r"\\", r"\")));
+    std::iter::once(steam.to_path_buf()).chain(named.flat_map(|l| [outside_flatpak(steam, &l), Some(l)]).flatten()).collect()
+}
+
+/// In Flatpak, Steam takes its own folder ~/.var/app/com.valvesoftware.Steam for the home folder, and names libraries that way.
+fn outside_flatpak(steam: &Path, library: &Path) -> Option<PathBuf> {
+    let inner = steam.ancestors().find(|p| p.ends_with(".var/app/com.valvesoftware.Steam"))?;
+    let homes = [inner.ancestors().nth(3)?.to_path_buf(), win::user_profile()];
+    homes.iter().find_map(|h| library.strip_prefix(h).ok()).map(|rest| inner.join(rest))
 }
 
 pub fn in_library(library: &Path) -> PathBuf {

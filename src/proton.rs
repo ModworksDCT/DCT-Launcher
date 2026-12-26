@@ -36,7 +36,7 @@ pub fn set_loader(g: &Game, on: bool) -> Res<bool> {
         if i > 0 {
             std::thread::sleep(Duration::from_millis(200));
         }
-        !in_use(&prefix(g))
+        !in_use()
     }) {
         return user(t("Proton is still busy with DataCenter Tycoon. Close the game and its tools, then try again."));
     }
@@ -46,8 +46,9 @@ pub fn set_loader(g: &Game, on: bool) -> Res<bool> {
     Ok(true)
 }
 
-fn in_use(prefix: &Path) -> bool {
-    let same = |p: PathBuf| p.canonicalize().ok() == prefix.canonicalize().ok();
+/// Only the end of the path counts: in Flatpak, Steam sees its folders in another place than the launcher.
+fn in_use() -> bool {
+    let same = |p: PathBuf| p.ends_with(Path::new("compatdata").join(STEAM_APP_ID).join("pfx"));
     // Some packages of Wine call it wineserver64.
     ["wineserver", "wineserver64"].into_iter().flat_map(win::process_ids).any(|id| win::variable_of(id, "WINEPREFIX").is_some_and(same))
 }

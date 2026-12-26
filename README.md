@@ -43,7 +43,7 @@ The launcher runs natively on 64-bit Linux, with X11 or Wayland. The game itself
 - Proton only loads UE4SS after a setting. The launcher makes it when you install mod support, and checks it with every **Play**.
   If you delete the Proton folder or start the game without the launcher, you can also set the launch options in Steam to
   `WINEDLLOVERRIDES="dwmapi=n,b" %command%`.
-- With Wayland, dropping a ZIP into the window may not work. Use **Add a ZIP** instead.
+- With Wayland, a ZIP can't be dropped into the window. Use **Add a ZIP** instead.
 - Choosing files needs an XDG desktop portal, which common desktops bring along.
 
 ## Updates
