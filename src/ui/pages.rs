@@ -794,7 +794,7 @@ impl App {
         let windows = win::language();
         let all = lang::all();
         let own = all.iter().find(|l| l.0 == windows).map_or("English", |l| &l.1);
-        let like = (lang::LIKE_WINDOWS, tf("Like Windows ({0})", &[&own]));
+        let like = (lang::LIKE_WINDOWS, if cfg!(windows) { tf("Like Windows ({0})", &[&own]) } else { tf("Like the system ({0})", &[&own]) });
         let now = lang::chosen();
         // The languages are named in their own language, so everyone finds theirs.
         let choices: Vec<_> = std::iter::once(like).chain(all.iter().cloned()).collect();

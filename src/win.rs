@@ -162,8 +162,20 @@ pub fn proxy() -> Option<String> {
     Some(one.trim_start_matches("http://").to_string()).filter(|p| !p.is_empty())
 }
 
-pub fn windows_build() -> String {
-    registry_text(false, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion", "CurrentBuildNumber").unwrap_or_default()
+/// For reports, such as "Windows 26100".
+pub fn system() -> String {
+    format!("Windows {}", registry_text(false, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion", "CurrentBuildNumber").unwrap_or_default())
+}
+
+/// Where Steam says it is.
+pub fn steam_folders() -> Vec<PathBuf> {
+    let all = [registry_text(true, r"Software\Valve\Steam", "SteamPath"), registry_text(false, r"SOFTWARE\WOW6432Node\Valve\Steam", "InstallPath")];
+    all.into_iter().flatten().map(PathBuf::from).collect()
+}
+
+/// Windows starts every .exe.
+pub fn make_runnable(_: &Path) -> io::Result<()> {
+    Ok(())
 }
 
 /// The language of Windows, such as "de".

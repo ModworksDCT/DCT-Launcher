@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Linux:** the launcher now also runs natively on Linux. It finds Steam and the game, knows where Proton keeps the saves, and makes the setting that lets UE4SS load in Proton. See the README
+
 ## 1.1.0
 
 **A huge thank you to [uta1508](https://github.com/uta1508)!** The new window is inspired by Uta's design, and Uta helped with the UI and the Japanese translation.

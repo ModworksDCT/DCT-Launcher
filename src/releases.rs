@@ -173,8 +173,9 @@ pub fn ue4ss() -> Release {
 pub const UE4SS_DLL_SHA: &str = "3843d81a8280096b0de3c750eebf15507e374c250dc551cbf07e7be7acc1e2ba";
 
 /// The file is ModRack-Launcher.exe from 1.0.0 on. Releases also carry DCT-Launcher.exe, which older launchers look for.
-pub const EXE_NAME: &str = "ModRack-Launcher.exe";
+pub const EXE_NAME: &str = if cfg!(windows) { "ModRack-Launcher.exe" } else { "ModRack-Launcher-linux-x86_64" };
 pub const OLD_EXE_NAME: &str = "DCT-Launcher.exe";
+pub const EXE_ENDING: &str = if cfg!(windows) { ".exe" } else { ".bin" };
 
 // Network ---------------------------------------------------------------------------------
 
@@ -209,7 +210,7 @@ pub struct Web(ureq::Agent);
 impl Web {
     pub fn new() -> Web {
         let mut c = ureq::Agent::config_builder().user_agent("ModRack-Launcher").https_only(true).http_status_as_error(false)
-            .tls_config(ureq::tls::TlsConfig::builder().provider(ureq::tls::TlsProvider::NativeTls).root_certs(ureq::tls::RootCerts::PlatformVerifier).build());
+            .tls_config(ureq::tls::TlsConfig::builder().provider(if cfg!(windows) { ureq::tls::TlsProvider::NativeTls } else { ureq::tls::TlsProvider::Rustls }).root_certs(ureq::tls::RootCerts::PlatformVerifier).build());
         if let Some(p) = crate::win::proxy().and_then(|p| ureq::Proxy::new(&format!("http://{p}")).ok()) {
             c = c.proxy(Some(p));
         }
@@ -340,7 +341,7 @@ impl Releases {
     pub fn remove_old_launchers(&self) {
         for f in entries(&self.cache).unwrap_or_default() {
             let name = name_of(&f);
-            if name.starts_with(&format!("{LAUNCHER_ID}-")) && name.ends_with(".exe") {
+            if name.starts_with(&format!("{LAUNCHER_ID}-")) && name.ends_with(EXE_ENDING) {
                 _ = fs::remove_file(f);
             }
         }
@@ -498,7 +499,7 @@ impl Releases {
     pub fn download(&self, r: &Release) -> Res<PathBuf> {
         let launcher = r.id == LAUNCHER_ID;
         fs::create_dir_all(&self.cache)?;
-        let file = self.cache.join(format!("{}-{}{}", r.id, &r.sha256[..12], if launcher { ".exe" } else { ".zip" }));
+        let file = self.cache.join(format!("{}-{}{}", r.id, &r.sha256[..12], if launcher { EXE_ENDING } else { ".zip" }));
         if file.is_file() && sha256(&file)? == r.sha256 {
             return Ok(file);
         }
@@ -566,8 +567,10 @@ fn limited_until(a: &Answer) -> Option<SystemTime> {
 // Reading releases -------------------------------------------------------------------------
 
 pub fn parse_launcher(json: &str) -> Option<Release> {
+    // Linux had no launcher under the old name.
+    let names: &[&str] = if cfg!(windows) { &[EXE_NAME, OLD_EXE_NAME] } else { &[EXE_NAME] };
     let mut all: Vec<_> =
-        [EXE_NAME, OLD_EXE_NAME].iter().flat_map(|name| parse(json, &Source::launcher(), Some(LAUNCHER_ID), Some(name)).unwrap_or_default()).collect();
+        names.iter().flat_map(|name| parse(json, &Source::launcher(), Some(LAUNCHER_ID), Some(name)).unwrap_or_default()).collect();
     all.sort_by(|a, b| a.experimental.cmp(&b.experimental).then(compare_versions(&b.version, &a.version)));
     all.into_iter().next()
 }

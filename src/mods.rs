@@ -186,7 +186,9 @@ pub fn order_file(g: &Game) -> PathBuf {
 }
 
 pub fn has_json(dir: &Path, sub: &str) -> bool {
-    entries(&dir.join(sub)).is_ok_and(|all| all.iter().any(|f| f.is_file() && has_ending(&name_of(f), ".json")))
+    // In any upper and lower case, because the game finds it that way on Linux too.
+    let all = dirs(dir).unwrap_or_default();
+    all.iter().filter(|d| eq_ci(&name_of(d), sub)).any(|d| entries(d).is_ok_and(|all| all.iter().any(|f| f.is_file() && has_ending(&name_of(f), ".json"))))
 }
 
 /// "requires": { "OtherMod": "1.2.0" }, where "" means any version. Ids that are not valid are left out.
@@ -262,7 +264,7 @@ impl ModFolder {
                 String::new()
             };
             let [patches, tweaks, has_parts, has_buildables] = ["patches", "tweaks", "parts", "buildables"].map(|sub| has_json(&d, sub));
-            let has_script = d.join(json::text(&m, "main").unwrap_or("main.lua")).is_file();
+            let has_script = find(&d, json::text(&m, "main").unwrap_or("main.lua")).is_file();
             let is_approved = approved.contains(&id);
             let allowed = !patches || is_approved;
             // Without permission only the patches stay off. A mod that has nothing else does nothing, so it counts as off.
@@ -626,8 +628,10 @@ fn find_mod(names: &[String]) -> Res<String> {
 
 /// Where a file of a ZIP goes. Refuses everything outside of root.
 pub fn safe_path(root: &Path, relative: &str) -> Res<PathBuf> {
-    let file = full(&root.join(relative));
-    if is_inside(&file, root) { Ok(file) } else { user(t("This ZIP contains unsafe file paths. Nothing was installed.")) }
+    // Some ZIPs from Windows use "\\". For Linux that is a letter like any other, and so is the ":" of a drive.
+    let file = full(&root.join(relative.replace('\\', "/")));
+    let drive = !cfg!(windows) && relative.contains(':');
+    if is_inside(&file, root) && !drive { Ok(file) } else { user(t("This ZIP contains unsafe file paths. Nothing was installed.")) }
 }
 
 /// Writes one file of a ZIP. Its checksum is checked on the way.
