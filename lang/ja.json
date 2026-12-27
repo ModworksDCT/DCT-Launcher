@@ -209,7 +209,7 @@
   "All": "すべて",
   "version {0}": "バージョン {0}",
   "Load later": "読み込み順を下げる",
-  "From GitHub. A download is only installed if its checksum is right.": "GitHub からダウンロードし、ファイルのチェックサムが一致した場合にインストールします。",
+  "From GitHub and the Steam Workshop. A download from GitHub is only installed if its checksum is right.": "GitHub と Steam ワークショップの Mod です。GitHub からのファイルは、チェックサムが一致した場合にだけインストールします。",
   "Community": "コミュニティ",
   "Experimental: it may not work in every situation yet.": "試験的な機能です。状況によっては正常に動作しないことがあります。",
   "Community mod: it can run its own code on your PC when the game starts. Only install mods from people you trust.": "コミュニティ Mod はゲームの起動時に PC 上で独自のコードを実行できます。信頼できる作者の Mod のみインストールしてください。",
@@ -479,5 +479,15 @@
   "Smaller sidebar": "サイドバーを縮小",
   "Wider sidebar": "サイドバーを拡大",
   "Today": "今日",
-  "Yesterday": "昨日"
+  "Yesterday": "昨日",
+  "From the Steam Workshop: {0}": "Steam ワークショップの Mod：{0}",
+  "Turn these mods on in the game: Add mods in a new game, or Change mods in the save list.": "これらの Mod はゲーム内で有効にします。新しいゲームの「MODを追加」か、セーブ一覧の「MODを変更」を使ってください。",
+  "Open in Steam": "Steam で開く",
+  "Open {0} in Steam": "{0} を Steam で開く",
+  "Subscribed": "サブスクライブ済み",
+  "1 subscriber": "サブスクライバー 1 人",
+  "{0} subscribers": "サブスクライバー {0} 人",
+  "Updated": "更新日",
+  "Subscribe on the Steam page": "Steam のページでサブスクライブ",
+  "Steam then installs the mod and keeps it up to date.": "その後は Steam が Mod をインストールし、最新の状態に保ちます。"
 }

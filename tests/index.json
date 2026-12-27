@@ -131,5 +131,11 @@
     ]
    }
   ]
- }
+ },
+ "workshop": [
+  {"id": "3864550114", "title": "Magic Shelf", "author": "Strange Pink Cat", "summary": "Closed shelves that hide every cable and pipe: power, network, air, water and drain. $1 each, available from the start. - Floor shelf and wall shelf, each in 1 m and 25 cm. Pieces join into one clean run. - Brush slots along the sides: a cable can come out", "subscribers": 31, "updated": 1798394021},
+  {"id": "3863440405", "title": "Hotbar", "author": "BeepBoop", "summary": "DESCRIPTION A hotbar for the things you carry: fuses, filters, spare drives, blades, refrigerant, bulk crates. How it works Press 1 to 5 to swap what is in your hands with that slot. Empty hands take it out, full hands put it in. The same items go together", "subscribers": 693, "updated": 1798270240},
+  {"id": "3860441728", "title": "Office Cat", "author": "3vilGn0m3", "summary": "Office Cat: Derp has moved into your datacenter His name is Derp. He is cute. He is also a menace. Every now and then he wanders in, sneaks up to one of your racks and steps on the power button. Pet him to keep him calm. What it does Shows up on his o", "subscribers": 865, "updated": 1797877346},
+  {"id": "3860168974", "title": "Hyperscale Campus", "author": "MajinBarx", "summary": "Hyperscale CampusA fifth location that comes after the Datacenter Hall. You move from a single hall to a campus with a 60 x 58 m data hall, a cooling area, a reactor building, an office wing and a park. You buy it on the Locations page, and everything yo", "subscribers": 4170, "updated": 1798401198}
+ ]
 }

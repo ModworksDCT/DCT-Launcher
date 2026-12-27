@@ -39,6 +39,10 @@ impl Game {
     pub fn mods(&self) -> PathBuf {
         self.root.join("DCTMods")
     }
+    /// Where Steam puts the Workshop mods the player subscribed to, one folder per item number.
+    pub fn workshop(&self) -> PathBuf {
+        self.steamapps().join("workshop").join("content").join(STEAM_APP_ID)
+    }
     pub fn log(&self) -> PathBuf {
         self.ue4ss().join("UE4SS.log")
     }

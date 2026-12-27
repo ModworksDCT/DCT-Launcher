@@ -55,6 +55,7 @@ enum Filter {
     Off,
     Own,
     Community,
+    Workshop,
 }
 #[derive(Clone, Copy, PartialEq)]
 enum Sort {
@@ -558,6 +559,11 @@ impl App {
         });
     }
 
+    /// The page has the button to subscribe.
+    fn open_steam(&mut self, item: &str) {
+        let page = format!("steam://url/CommunityFilePage/{item}");
+        self.run(move |_| Ok(win::open(page)?));
+    }
     fn open_page(&mut self, r: &Release) {
         let r = r.clone();
         self.run(move |_| {

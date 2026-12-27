@@ -36,6 +36,7 @@ pub struct Shown {
     pub modkit: Part,
     pub modkit_update: String,
     pub mods: Vec<Mod>,
+    pub subscribed: Vec<Mod>,
     pub profiles: Option<ProfileList>,
     pub profiles_problem: String,
     /// The version each mod can go back to.
@@ -176,6 +177,7 @@ impl Core {
         }
         let mods = self.mods()?;
         s.mods = mods.list()?;
+        s.subscribed = mods.subscribed().unwrap_or_default(); // Only a hint, so it may fail.
         match self.profiles()?.list(&s.mods) {
             Ok(p) => s.profiles = p,
             Err(Error::User(text)) => s.profiles_problem = text, // The mods still work.

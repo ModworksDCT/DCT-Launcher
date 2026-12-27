@@ -60,6 +60,12 @@ versions are not reviewed one by one. Mods can run their own code on your PC, so
 
 Want your mods in the launcher? See [how to add your repo](https://github.com/ModworksDCT/DCT-Mods/blob/main/CONTRIBUTING.md).
 
+## Steam Workshop
+
+**Get mods** also lists the mods from the game's Steam Workshop. **Open in Steam** takes you to the page of a mod, where you subscribe.
+Steam then installs it and keeps it up to date, and **My mods** shows it. The game loads these mods itself, without the DCT ModKit:
+turn them on with **Add mods** in a new game, or **Change mods** in the save list. Profiles don't change them.
+
 ## Co-op
 
 Authors can say whether their mod works in co-op. **Get mods** and **My mods** show it as **Works in co-op**,

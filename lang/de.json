@@ -209,7 +209,7 @@
   "All": "Alle",
   "version {0}": "Version {0}",
   "Load later": "Später laden",
-  "From GitHub. A download is only installed if its checksum is right.": "Von GitHub. Ein Download wird nur installiert, wenn seine Prüfsumme stimmt.",
+  "From GitHub and the Steam Workshop. A download from GitHub is only installed if its checksum is right.": "Von GitHub und aus dem Steam Workshop. Ein Download von GitHub wird nur installiert, wenn seine Prüfsumme stimmt.",
   "Community": "Community",
   "Experimental: it may not work in every situation yet.": "Experimentell: Er funktioniert vielleicht noch nicht in jeder Situation.",
   "Community mod: it can run its own code on your PC when the game starts. Only install mods from people you trust.": "Community-Mod: Er kann beim Spielstart eigenen Code auf deinem PC ausführen. Installiere nur Mods von Leuten, denen du vertraust.",
@@ -479,5 +479,15 @@
   "Smaller sidebar": "Schmale Seitenleiste",
   "Wider sidebar": "Breite Seitenleiste",
   "Today": "Heute",
-  "Yesterday": "Gestern"
+  "Yesterday": "Gestern",
+  "From the Steam Workshop: {0}": "Aus dem Steam Workshop: {0}",
+  "Turn these mods on in the game: Add mods in a new game, or Change mods in the save list.": "Diese Mods schaltest du im Spiel ein: Mods hinzufügen bei einem neuen Spiel oder Mods ändern in der Liste der Spielstände.",
+  "Open in Steam": "In Steam öffnen",
+  "Open {0} in Steam": "{0} in Steam öffnen",
+  "Subscribed": "Abonniert",
+  "1 subscriber": "1 Abonnent",
+  "{0} subscribers": "{0} Abonnenten",
+  "Updated": "Aktualisiert",
+  "Subscribe on the Steam page": "Auf der Steam-Seite abonnieren",
+  "Steam then installs the mod and keeps it up to date.": "Steam installiert den Mod dann und hält ihn aktuell."
 }

@@ -428,6 +428,15 @@ fn run(root: &Path) {
     ok(["<html>", "[]", r#"{"time":"x","repos":{}}"#].iter().enumerate().all(|(i, text)| with(&format!("index{}", i + 5), Some(text.to_string())) == direct), "index: a broken one is not used");
     let part = index(Utc::now(), &[own_1(), ("amy/mods", vec![])]).replace(r#""amy/mods":[]"#, r#""amy/mods":[{"tag_name":"Cool-v1.0.0"}]"#);
     ok(with("index8", Some(part)) == ("LongerCables=1.0.0 Cool=2.0.0 Bobs=2.0.0".into(), 2), "index: only projects that are missing or broken in it are asked directly");
+    // The Steam Workshop is listed in the index too.
+    let steam = r#""workshop":[{"id":"386","title":"Cat","author":"Kim","summary":"Meow.","subscribers":5,"updated":1798394021},{"id":"../3","title":"Evil"},{"id":"387"},7],"repos""#;
+    let steam_net = with_index(Some(full_index(ago(20)).replace(r#""repos""#, steam)));
+    let cats = |net: &FakeNet| Releases::new(&at("index-steam"), net.clone(), None).mods(true).unwrap().workshop;
+    let cat = cats(&steam_net);
+    ok(cat.len() == 1 && cat[0].id == "386" && cat[0].on_steam() && cat[0].author == "Kim" && cat[0].downloads == 5 && cat[0].published.is_some(), "Workshop: listed from the index, broken entries are left out");
+    steam_net.with(|s| s.down = true);
+    ok(cats(&steam_net).len() == 1 && cats(&with_index(Some(full_index(ago(5))))).len() == 1, "Workshop: the last list stays without a connection, or when the index has none");
+    ok(indexed.mods(false).unwrap().workshop.is_empty(), "Workshop: an index without it is fine");
     // Cool 2.0.0 was asked for directly ten minutes ago, the index is 20 minutes old.
     let newer = root.join("index9/cache/amy~mods.json");
     write(&newer, &cool_2);
@@ -439,6 +448,14 @@ fn run(root: &Path) {
     ok(["LongerCables", "FewerRepairs", "QuickHands", "LongReach", "BetterBots", "SameKindStacking"].iter().all(|i| store.iter().any(|r| r.id == *i)), "catalogue has all six mods");
     let download = |id: &str| rels.download(store.iter().find(|r| r.id == id).unwrap()).unwrap();
     let mods = ModFolder { env: env.clone(), game: game.clone() };
+    ok(mods.subscribed().unwrap().is_empty(), "Workshop: nothing subscribed");
+    let item = lib.join("steamapps/workshop/content/5458740");
+    write(item.join("386/mod.json"), r#"{"id":"Cat","name":"Office Cat","version":"0.3.0","author":"Kim",}"#);
+    write(item.join("387/readme.txt"), "no mod.json");
+    write(item.join("388/mod.json"), "broken");
+    write(item.join("notes/mod.json"), r#"{"id":"X"}"#);
+    ok(mods.subscribed().unwrap().iter().map(|m| format!("{} {} {}", m.folder, m.name, m.version)).collect::<Vec<_>>() == ["386 Office Cat 0.3.0"] && !mods.list().unwrap().iter().any(|m| m.id == "Cat"),
+        "Workshop: subscribed mods are found, and stay out of the launcher's own list");
     let get = |id: &str| mods.get(id).unwrap();
     for id in ["LongerCables", "FewerRepairs", "SameKindStacking"] {
         mods.install(&download(id), None).unwrap();

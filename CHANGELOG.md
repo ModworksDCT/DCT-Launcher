@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.0
+
+- **Steam Workshop:** **Get mods** now also lists the mods from the game's Steam Workshop, with author and subscribers. **Open in Steam** takes you to the page where you subscribe
+- **My mods** shows the Workshop mods you subscribed to. You turn them on in the game, for each save
+
 ## 1.2.0
 
 - **Linux:** the launcher now also runs natively on Linux. It finds Steam and the game, knows where Proton keeps the saves, and makes the setting that lets UE4SS load in Proton. See the README

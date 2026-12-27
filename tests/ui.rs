@@ -84,7 +84,8 @@ fn write(file: PathBuf, text: &str) {
 #[test]
 fn a_player_can_do_everything() -> Res<()> {
     let root = std::env::temp_dir().join(format!("dct-launcher-ui-{}", std::process::id()));
-    let game = Game::new(root.join("DataCenter Tycoon"));
+    let game = Game::new(root.join("steamapps/common/DataCenter Tycoon"));
+    write(game.workshop().join("3860441728/mod.json"), r#"{"id":"DerpTheCat","name":"Office Cat","version":"0.3.0","author":"EvilGnome93"}"#);
     write(game.win64().join("AITycoon-Win64-Shipping.exe"), "fake");
     write(root.join("saves/My company.sav"), "one");
     for (id, json) in [
@@ -114,6 +115,8 @@ fn a_player_can_do_everything() -> Res<()> {
     assert!(w.sees("Solar Roof") && w.sees("My mods"), "the setup ends with the mods");
     w.picture("mods");
 
+    assert!(w.sees("From the Steam Workshop: 1") && w.sees("Office Cat, EvilGnome93, 0.3.0"));
+
     // Settings are saved at once.
     w.click("Solar Roof, Alex, 1.2.0");
     assert!(w.sees("Power per panel"));
@@ -139,6 +142,14 @@ fn a_player_can_do_everything() -> Res<()> {
     w.click("Get mods");
     assert!(w.sees("Longer Cables") && w.sees("Installed") == false);
     w.picture("get");
+    assert!(w.sees("Workshop 4") && w.sees("Open Magic Shelf in Steam") && w.sees("Subscribed") && !w.sees("Open Office Cat in Steam"));
+    w.click("Workshop 4");
+    assert!(!w.sees("Longer Cables"));
+    let shelf = w.0.get_all_by_label_contains("Magic Shelf, ").next().unwrap().accesskit_node().label().unwrap();
+    w.click(&shelf);
+    assert!(w.sees("Subscribe on the Steam page"));
+    w.picture("workshop");
+    w.click("All 10");
     w.click("Install Longer Cables");
     assert!(is_on("LongerCables")? && w.sees("Installed"));
     let name = w.0.get_all_by_label_contains("Longer Cables, ").next().unwrap().accesskit_node().label().unwrap();

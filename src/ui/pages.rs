@@ -13,6 +13,8 @@ use crate::settings::{Kind as Type, Setting, Val};
 use crate::win;
 use eframe::egui::{self, Align, ComboBox, Frame, Id, Layout, Margin, Panel, Popup, Rect, ScrollArea, Ui, pos2, vec2};
 
+const IN_GAME: &str = mark("Turn these mods on in the game: Add mods in a new game, or Change mods in the save list.");
+
 /// Buttons at the right end of a slot, from right to left.
 fn at_right<T>(ui: &mut Ui, rect: Rect, inside: impl FnOnce(&mut Ui) -> T) -> (T, f32) {
     let r = ui.scope_builder(egui::UiBuilder::new().max_rect(rect.shrink2(vec2(12.0, 0.0))).layout(Layout::right_to_left(Align::Center)), |ui| {
@@ -76,7 +78,7 @@ impl App {
         let wide = ui.available_width() >= WIDE;
         let details: Option<Box<dyn FnOnce(&mut App, &mut Ui)>> = match self.tab {
             Tab::Mods => s.mods.iter().find(|m| m.id == self.sel).cloned().map(|m| Box::new(move |app: &mut App, ui: &mut Ui| app.mod_details(ui, &m)) as Box<_>),
-            Tab::Get => s.store.mods.iter().find(|r| r.id == self.sel).cloned().map(|r| Box::new(move |app: &mut App, ui: &mut Ui| app.store_details(ui, &r)) as Box<_>),
+            Tab::Get => s.store.mods.iter().chain(&s.store.workshop).find(|r| r.id == self.sel).cloned().map(|r| Box::new(move |app: &mut App, ui: &mut Ui| app.store_details(ui, &r)) as Box<_>),
             Tab::Saves => s.backups.iter().find(|b| b.id == self.sel).cloned().map(|b| Box::new(move |app: &mut App, ui: &mut Ui| app.backup_details(ui, &b)) as Box<_>),
             Tab::Settings => None,
         };
@@ -277,7 +279,7 @@ impl App {
                     ui.add_space(36.0);
                 });
             });
-            return;
+            return self.subscribed(ui, &s);
         }
         ui.horizontal_wrapped(|ui| {
             for (f, label, n) in [(Filter::All, t("All"), s.mods.len()), (Filter::On, t("On"), on), (Filter::Off, t("Off"), s.mods.len() - on)] {
@@ -301,7 +303,8 @@ impl App {
         };
         let all: Vec<_> = order.iter().enumerate().filter(|(_, m)| fits(m)).map(|(i, m)| (i, m.clone())).collect();
         if all.is_empty() {
-            return self.nothing_fits(ui);
+            self.nothing_fits(ui);
+            return self.subscribed(ui, &s);
         }
         rack(ui, |ui| {
             for (i, m) in &all {
@@ -312,6 +315,34 @@ impl App {
             }
         });
         small(ui, t("Mods load from slot 1 down. Changes wait until you apply them. To add a mod, drop its ZIP anywhere in this window."));
+        self.subscribed(ui, &s);
+    }
+
+    /// Mods from the Steam Workshop. The game has its own switch for them in every save.
+    fn subscribed(&mut self, ui: &mut Ui, s: &Shown) {
+        let all: Vec<_> = s.subscribed.iter().filter(|m| self.matches([&m.name, &m.description, &m.author, &m.id])).collect();
+        if all.is_empty() {
+            return;
+        }
+        ui.add_space(12.0);
+        h2(ui, tf("From the Steam Workshop: {0}", &[&all.len()]));
+        small(ui, t(IN_GAME));
+        rack(ui, |ui| {
+            for m in all {
+                let more = join([m.author.clone(), m.version.clone()], ", ");
+                ui.push_id(&m.folder, |ui| {
+                    let (r, rect) = slot(ui, false, &format!("{}, {more}", m.name));
+                    let (open, end) = at_right(ui, rect, |ui| ui.add(btn(Kind::Plain, t("Open in Steam")).label(tf("Open {0} in Steam", &[&m.name]))).clicked());
+                    if open || r.clicked() {
+                        self.open_steam(&m.folder);
+                    }
+                    let (painter, x, y) = (ui.painter(), rect.left(), rect.center().y);
+                    led(painter, pos2(x + 22.0, y), BLUE);
+                    left(painter, pos2(x + 42.0, y - 10.0), &m.name, bold(16.5), INK, end - x - 50.0);
+                    left(painter, pos2(x + 42.0, y + 11.0), &more, body(14.0), DIM, end - x - 50.0);
+                });
+            }
+        });
     }
 
     fn mod_slot(&mut self, ui: &mut Ui, s: &Shown, i: usize, m: &Mod) {
@@ -559,6 +590,16 @@ impl App {
 
     fn install_button(&mut self, ui: &mut Ui, r: &Release, long: bool) {
         let s = self.shown();
+        if r.on_steam() {
+            let have = s.subscribed.iter().any(|m| m.folder == r.id);
+            if have {
+                tag_ui(ui, &t("Subscribed"), LIME);
+            }
+            if (!have || long) && ui.add(btn(if long { Kind::Go } else { Kind::Plain }, t("Open in Steam")).label(tf("Open {0} in Steam", &[&r.title]))).clicked() {
+                self.open_steam(&r.id);
+            }
+            return;
+        }
         let have = s.mods.iter().find(|m| m.id == r.id);
         let up = have.is_some_and(|m| newer(&r.version, &m.version));
         if have.is_some() && !up {
@@ -574,7 +615,7 @@ impl App {
 
     fn get_mods(&mut self, ui: &mut Ui, wide: bool) {
         let s = self.shown();
-        self.head(ui, &t("Get mods"), &t("From GitHub. A download is only installed if its checksum is right."), |app, ui| {
+        self.head(ui, &t("Get mods"), &t("From GitHub and the Steam Workshop. A download from GitHub is only installed if its checksum is right."), |app, ui| {
             if ui.add_enabled(!app.busy, btn(Kind::Plain, t("Look for new mods"))).clicked() {
                 app.look_again();
             }
@@ -589,13 +630,14 @@ impl App {
         if !s.store.missing.is_empty() {
             note(ui, AMBER, |ui| p(ui, tf("Mods by {0} could not be loaded. Try again later.", &[&s.store.missing.join(", ")])));
         }
-        if s.store.mods.is_empty() {
+        let (github, steam) = (s.store.mods.len(), s.store.workshop.len());
+        if github + steam == 0 {
             return;
         }
         ui.horizontal_wrapped(|ui| {
             let community = s.store.mods.iter().filter(|r| r.community).count();
-            if community > 0 {
-                for (f, label, n) in [(Filter::All, t("All"), s.store.mods.len()), (Filter::Own, "MajinBarx".into(), s.store.mods.len() - community), (Filter::Community, t("Community"), community)] {
+            if community + steam > 0 {
+                for (f, label, n) in [(Filter::All, t("All"), github + steam), (Filter::Own, "MajinBarx".into(), github - community), (Filter::Community, t("Community"), community), (Filter::Workshop, "Workshop".into(), steam)] {
                     if chip(ui, self.filter == f, &format!("{label} {n}")).clicked() {
                         self.filter = f;
                     }
@@ -611,8 +653,9 @@ impl App {
             });
             named(ui, &r.response, &t("Sort by"));
         });
-        let mut all: Vec<_> = s.store.mods.iter().filter(|r| match self.filter {
-            Filter::Own => !r.community,
+        let mut all: Vec<_> = s.store.mods.iter().chain(&s.store.workshop).filter(|r| match self.filter {
+            Filter::Own => !r.community && !r.on_steam(),
+            Filter::Workshop => r.on_steam(),
             Filter::Community => r.community,
             _ => true,
         } && self.matches([&store_name(r), &text_of(&r.id, &r.summary), &r.author, &r.id])).collect();
@@ -637,7 +680,7 @@ impl App {
 
     fn store_slot(&mut self, ui: &mut Ui, s: &Shown, r: &Release) {
         let name = store_name(r);
-        let more = format!("{}, {}. {}", r.author, r.version, text_of(&r.id, &r.summary));
+        let more = format!("{}. {}", join([r.author.clone(), r.version.clone()], ", "), text_of(&r.id, &r.summary));
         ui.push_id(&r.id, |ui| {
             let (click, rect) = slot(ui, self.sel == r.id, &format!("{name}, {more}"));
             if click.clicked() {
@@ -649,20 +692,21 @@ impl App {
             // The buttons are not equally wide, so everything else ends at the same place.
             let mut end = end.min(rect.right() - 124.0) - 12.0;
             if rect.width() > 560.0 {
-                let count = one_line(painter, &downloads(r.downloads), body(13.5), DIM, 130.0);
+                let count = one_line(painter, &if r.on_steam() { subscribers(r.downloads) } else { downloads(r.downloads) }, body(13.5), DIM, 130.0);
                 painter.galley(pos2(end - count.size().x, y - count.size().y / 2.0), count, DIM);
                 end -= 118.0;
             }
             let tags = [
                 if r.experimental { Some((AMBER, t("Experimental"))) } else { fit(s, r).map(|(ok, words)| (if ok { LIME } else { AMBER }, words)) },
                 r.coop.map(coop).map(|(color, words, ..)| (color, words)),
+                r.on_steam().then(|| (BLUE, "Workshop".into())),
             ];
             if rect.width() > 700.0 {
                 for (color, words) in tags.into_iter().flatten() {
                     end = tag(painter, pos2(end, y), &words, color) - 6.0;
                 }
             }
-            led(painter, pos2(x + 22.0, y), if r.community { VIOLET } else { LIME });
+            led(painter, pos2(x + 22.0, y), if r.on_steam() { BLUE } else if r.community { VIOLET } else { LIME });
             left(painter, pos2(x + 42.0, y - 10.0), &name, bold(16.5), INK, end - x - 50.0);
             left(painter, pos2(x + 42.0, y + 11.0), &more, body(14.0), DIM, end - x - 50.0);
         });
@@ -670,6 +714,15 @@ impl App {
 
     fn store_details(&mut self, ui: &mut Ui, r: &Release) {
         let s = self.shown();
+        if r.on_steam() {
+            text(ui, "Steam Workshop", bold(14.0), BLUE);
+            h2(ui, &r.title);
+            small(ui, [tf("by {0}", &[&r.author]), subscribers(r.downloads)].join(", "));
+            ui.horizontal_wrapped(|ui| self.install_button(ui, r, true));
+            p(ui, &r.summary);
+            fact(ui, &t("Updated"), &released(r.published));
+            return info(ui, BLUE, &t("Subscribe on the Steam page"), &format!("{} {}", t("Steam then installs the mod and keeps it up to date."), t(IN_GAME)));
+        }
         text(ui, if r.community { t("Community mod") } else { t("By MajinBarx") }, bold(14.0), if r.community { VIOLET } else { LIME });
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 2.0;

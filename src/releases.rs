@@ -2,6 +2,7 @@
 use crate::common::*;
 use crate::json;
 use crate::lang::{self, t, tf};
+use crate::mods::is_item;
 use chrono::{DateTime, Local, Utc};
 use regex::Regex;
 use serde_json::Value;
@@ -40,6 +41,13 @@ pub struct Release {
     pub builds: Vec<String>,
     /// What the author says about co-op in the offered version, from a line like "Co-op: working".
     pub coop: Option<Coop>,
+}
+
+impl Release {
+    /// From the Steam Workshop, so Steam installs it. Every other release has a repo.
+    pub fn on_steam(&self) -> bool {
+        self.repo.is_empty()
+    }
 }
 
 /// What a release text says about its changes. Lines that start with "- " are a list.
@@ -156,6 +164,8 @@ impl Source {
 #[derive(Clone, Debug, Default)]
 pub struct Store {
     pub mods: Vec<Release>,
+    /// Mods in the game's Steam Workshop. id is the item number, downloads the subscribers. Steam installs them, not the launcher.
+    pub workshop: Vec<Release>,
     pub missing: Vec<String>,
 }
 
@@ -263,6 +273,7 @@ struct Failure {
 struct Index {
     time: SystemTime,
     repos: HashMap<String, Value>,
+    workshop: Value,
 }
 
 #[derive(Default)]
@@ -377,7 +388,20 @@ impl Releases {
                 }
             }
         }
-        Ok(Store { mods, missing })
+        Ok(Store { mods, workshop: self.workshop(refresh), missing })
+    }
+
+    /// From the index, or the last list if there is none now.
+    fn workshop(&self, refresh: bool) -> Vec<Release> {
+        let file = self.cache_file("workshop");
+        if let Some(index) = self.index(refresh) {
+            let list = parse_workshop(&index.workshop);
+            if !list.is_empty() {
+                _ = write_text(&file, &index.workshop.to_string());
+                return list;
+            }
+        }
+        read_text(&file).ok().and_then(|x| serde_json::from_str(&x).ok()).map(|x| parse_workshop(&x)).unwrap_or_default()
     }
 
     fn sources(&self, refresh: bool) -> Res<Vec<Source>> {
@@ -444,7 +468,7 @@ impl Releases {
             let all: Value = serde_json::from_str(&answer.text().ok()?).ok()?;
             let time = DateTime::parse_from_rfc3339(json::text(&all, "time")?).ok()?.into();
             let repos = all.get("repos")?.as_object()?.iter().map(|(k, v)| (k.to_lowercase(), v.clone())).collect();
-            return Some(Index { time, repos });
+            return Some(Index { time, repos, workshop: all.get("workshop").cloned().unwrap_or_default() });
         }
         None
     }
@@ -565,6 +589,20 @@ fn limited_until(a: &Answer) -> Option<SystemTime> {
 }
 
 // Reading releases -------------------------------------------------------------------------
+
+/// Entries that are not valid are left out.
+fn parse_workshop(list: &Value) -> Vec<Release> {
+    let read = |m: &Value| {
+        let text = |name: &str| json::text(m, name).unwrap_or_default().to_string();
+        let number = |name: &str| m.get(name).and_then(Value::as_i64).unwrap_or_default();
+        let (id, title) = (text("id"), text("title"));
+        (is_item(&id) && !title.is_empty()).then(|| Release {
+            id, title, author: text("author"), summary: text("summary"), downloads: number("subscribers"),
+            published: DateTime::from_timestamp(number("updated"), 0), ..Release::default()
+        })
+    };
+    list.as_array().into_iter().flatten().filter_map(read).collect()
+}
 
 pub fn parse_launcher(json: &str) -> Option<Release> {
     // Linux had no launcher under the old name.
