@@ -637,7 +637,7 @@ impl App {
         ui.horizontal_wrapped(|ui| {
             let community = s.store.mods.iter().filter(|r| r.community).count();
             if community + steam > 0 {
-                for (f, label, n) in [(Filter::All, t("All"), github + steam), (Filter::Own, "MajinBarx".into(), github - community), (Filter::Community, t("Community"), community), (Filter::Workshop, "Workshop".into(), steam)] {
+                for (f, label, n) in [(Filter::All, t("All"), github + steam), (Filter::Own, "MajinBarx".into(), github - community), (Filter::Community, t("Community"), community), (Filter::Workshop, "Workshop".into(), steam)].into_iter().filter(|x| x.2 > 0) {
                     if chip(ui, self.filter == f, &format!("{label} {n}")).clicked() {
                         self.filter = f;
                     }

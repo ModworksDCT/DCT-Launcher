@@ -142,7 +142,7 @@ fn a_player_can_do_everything() -> Res<()> {
     w.click("Get mods");
     assert!(w.sees("Longer Cables") && w.sees("Installed") == false);
     w.picture("get");
-    assert!(w.sees("Workshop 4") && w.sees("Open Magic Shelf in Steam") && w.sees("Subscribed") && !w.sees("Open Office Cat in Steam"));
+    assert!(w.sees("Workshop 4") && !w.sees("Community 0") && w.sees("Open Magic Shelf in Steam") && w.sees("Subscribed") && !w.sees("Open Office Cat in Steam"));
     w.click("Workshop 4");
     assert!(!w.sees("Longer Cables"));
     let shelf = w.0.get_all_by_label_contains("Magic Shelf, ").next().unwrap().accesskit_node().label().unwrap();
