@@ -4,6 +4,7 @@
 
 - **Steam Workshop:** **Get mods** now also lists the mods from the game's Steam Workshop, with author and subscribers. **Open in Steam** takes you to the page where you subscribe
 - **My mods** shows the Workshop mods you subscribed to. You turn them on in the game, for each save
+- **ModUplink:** the new page for modders lists your own Workshop mods and uploads them: new ones and updates, with title, description, categories, preview picture and change note. New mods start visible only to you. Windows only for now
 
 ## 1.2.0
 

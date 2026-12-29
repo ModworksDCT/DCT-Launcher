@@ -162,7 +162,7 @@ pub fn fact(ui: &mut Ui, what: &str, value: &str) {
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Icon {
-    Home, Search, Saves, Plus, Update, Sliders, Open, More, Share, Play, Folder, Minimize, Maximize, Close, Code,
+    Home, Search, Saves, Plus, Update, Sliders, Open, More, Share, Play, Folder, Minimize, Maximize, Close, Code, Upload,
 }
 
 /// Every icon is drawn with a few lines on a grid of 24 by 24.
@@ -201,6 +201,11 @@ pub fn icon(painter: &Painter, i: Icon, center: Pos2, size: f32, color: Color32)
         Icon::Update => {
             line(&[(12.0, 4.0), (12.0, 14.5)]);
             line(&[(7.5, 10.5), (12.0, 15.0), (16.5, 10.5)]);
+            line(&[(4.5, 16.0), (4.5, 20.0), (19.5, 20.0), (19.5, 16.0)]);
+        }
+        Icon::Upload => {
+            line(&[(12.0, 15.0), (12.0, 4.5)]);
+            line(&[(7.5, 8.5), (12.0, 4.0), (16.5, 8.5)]);
             line(&[(4.5, 16.0), (4.5, 20.0), (19.5, 20.0), (19.5, 16.0)]);
         }
         Icon::Sliders => {

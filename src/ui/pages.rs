@@ -80,7 +80,7 @@ impl App {
             Tab::Mods => s.mods.iter().find(|m| m.id == self.sel).cloned().map(|m| Box::new(move |app: &mut App, ui: &mut Ui| app.mod_details(ui, &m)) as Box<_>),
             Tab::Get => s.store.mods.iter().chain(&s.store.workshop).find(|r| r.id == self.sel).cloned().map(|r| Box::new(move |app: &mut App, ui: &mut Ui| app.store_details(ui, &r)) as Box<_>),
             Tab::Saves => s.backups.iter().find(|b| b.id == self.sel).cloned().map(|b| Box::new(move |app: &mut App, ui: &mut Ui| app.backup_details(ui, &b)) as Box<_>),
-            Tab::Settings => None,
+            Tab::Uplink | Tab::Settings => None,
         };
         if wide && let Some(details) = details {
             Panel::right("details").exact_size(360.0).resizable(false).show_separator_line(false).frame(Frame::new().fill(ROW).inner_margin(Margin::ZERO)).show(ui, |ui| {
@@ -97,6 +97,7 @@ impl App {
                         Tab::Mods => self.home(ui, wide),
                         Tab::Get => self.get_mods(ui, wide),
                         Tab::Saves => self.saves(ui, wide),
+                        Tab::Uplink => self.uplink_page(ui),
                         Tab::Settings => self.settings_page(ui),
                     }
                 });
@@ -124,7 +125,7 @@ impl App {
         });
     }
 
-    fn head(&mut self, ui: &mut Ui, name: &str, more: &str, controls: impl FnOnce(&mut App, &mut Ui)) {
+    pub(super) fn head(&mut self, ui: &mut Ui, name: &str, more: &str, controls: impl FnOnce(&mut App, &mut Ui)) {
         text(ui, name, title(38.0), INK);
         p(ui, more);
         ui.horizontal_wrapped(|ui| controls(self, ui));

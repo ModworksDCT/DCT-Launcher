@@ -66,6 +66,15 @@ Want your mods in the launcher? See [how to add your repo](https://github.com/Mo
 Steam then installs it and keeps it up to date, and **My mods** shows it. The game loads these mods itself, without the DCT ModKit:
 turn them on with **Add mods** in a new game, or **Change mods** in the save list. Profiles don't change them.
 
+## ModUplink
+
+**ModUplink** is the page for modders. It lists your own mods on the Steam Workshop and uploads new mods and updates. Windows only for now.
+
+- Steam has to run, signed in with an account that owns the game. Steam shows the game as running while the launcher asks it something.
+- Choose the folder with `mod.json`. It may have up to 2 GB, and a `preview.png` or `preview.jpg` below 1 MB is taken as the picture.
+- After the first upload the launcher writes `workshop_id` into `mod.json`, so the next upload updates the same item.
+- A new mod is visible only to you until you change that. An update starts with the title, texts and categories from the Workshop.
+
 ## Co-op
 
 Authors can say whether their mod works in co-op. **Get mods** and **My mods** show it as **Works in co-op**,
@@ -105,7 +114,7 @@ On Linux, the last two are `ModRack Launcher` in your documents folder and in `~
 - Nothing is changed while the game runs.
 - Downloads come from GitHub and are only used if their SHA-256 checksum matches.
 - Mods that change game code stay off until you allow them. Your saves are backed up first.
-- The only connections are to GitHub.
+- The only connections are to GitHub. **ModUplink** also uses your Steam client and loads the preview pictures of your mods from Steam.
 
 ## Build
 

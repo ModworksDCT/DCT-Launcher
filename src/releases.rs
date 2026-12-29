@@ -520,6 +520,13 @@ impl Releases {
         }
     }
 
+    /// A preview picture from the Workshop. Steam allows 1 MB.
+    pub fn picture(&self, url: &str) -> io::Result<Vec<u8>> {
+        let mut data = vec![];
+        self.net.get(url, QUICK)?.body.take(2 * 1024 * 1024).read_to_end(&mut data)?;
+        Ok(data)
+    }
+
     pub fn download(&self, r: &Release) -> Res<PathBuf> {
         let launcher = r.id == LAUNCHER_ID;
         fs::create_dir_all(&self.cache)?;

@@ -4,11 +4,14 @@ use launcher::app::Core;
 use launcher::common::{Env, full};
 use launcher::lang::{self, t};
 use launcher::releases::Web;
-use launcher::{ui, updater, win};
+use launcher::{ui, updater, uplink, win};
 use std::path::PathBuf;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if uplink::handle(&args) {
+        return;
+    }
     // For testing: --game <folder> and --data <folder> keep everything away from the real game and saves.
     // --sources <file> uses a local sources.json instead of the published list.
     let arg = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).map(PathBuf::from);

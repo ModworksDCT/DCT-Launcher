@@ -2,6 +2,7 @@
 pub mod dialogs;
 pub mod look;
 mod pages;
+mod uplink;
 pub mod words;
 
 use crate::app::{Along, Core, From, Shown, VERSION};
@@ -46,6 +47,7 @@ enum Tab {
     Mods,
     Get,
     Saves,
+    Uplink,
     Settings,
 }
 #[derive(Clone, Copy, PartialEq)]
@@ -67,6 +69,8 @@ enum Sort {
 enum Pick {
     Zip,
     Folder,
+    Upload,
+    Preview,
 }
 type Then = Box<dyn FnOnce(&mut App) + Send>;
 
@@ -99,6 +103,7 @@ pub struct App {
     settings: Option<(String, Result<Vec<Setting>, String>)>,
     /// A number the player is still changing: mod, setting and value.
     draft: Option<(String, String, f64)>,
+    uplink: uplink::Uplink,
     dialog: Option<Dialog>,
     toast: Option<(String, bool, Instant)>,
     pick: Option<Pick>,
@@ -128,7 +133,7 @@ impl App {
         let mut app = App {
             core, ctx: ctx.clone(), tx, rx, turn: Arc::default(), running, s: None, tab: Tab::Mods, sel: String::new(), filter: Filter::All, query: String::new(),
             sort: Sort::Downloads, expanded: false, busy: false, pending: Cell::new(0), updating: false, step: -1, queue_on: BTreeMap::new(), queue_order: None, settings: None,
-            draft: None, dialog: None, toast: None, pick: None, close_at: None, focused: true,
+            draft: None, uplink: Default::default(), dialog: None, toast: None, pick: None, close_at: None, focused: true,
         };
         app.load(false);
         app
@@ -581,6 +586,10 @@ impl App {
         if self.locked() {
             return;
         }
+        // Steam takes the upload for the running game.
+        if !self.uplink.uploading.is_empty() {
+            return self.say(t("Please wait until this is finished."));
+        }
         self.settle(|app| {
             app.job(|core| core.play(), |app, r| match r {
                 Err(e) => app.say_bad(e.shown()),
@@ -595,7 +604,7 @@ impl App {
         });
     }
     fn update_launcher(&mut self) {
-        if self.busy {
+        if self.busy || !self.uplink.uploading.is_empty() {
             return;
         }
         (self.busy, self.updating) = (true, true);
@@ -794,6 +803,9 @@ impl App {
                     self.go(tab);
                 }
             }
+            if crate::uplink::POSSIBLE && item(ui, Icon::Upload, "ModUplink", self.tab == Tab::Uplink, false).clicked() {
+                self.open_uplink();
+            }
             let line = |ui: &mut Ui| {
                 let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 9.0), Sense::hover());
                 ui.painter().hline(rect.shrink(6.0).x_range(), rect.center().y, Stroke::new(1.0, LINE));
@@ -967,6 +979,25 @@ impl App {
                     }
                 });
             }
+            Pick::Upload => {
+                let mut window = window.set_title(t("Choose the mod folder"));
+                if uplink::packed_mods().is_dir() {
+                    window = window.set_directory(uplink::packed_mods());
+                }
+                self.look(move |_| Ok(window.pick_folder()), |app, r| {
+                    if let Ok(Some(folder)) = r {
+                        app.upload_folder(folder);
+                    }
+                });
+            }
+            Pick::Preview => {
+                let window = window.set_title(t("Choose a preview picture")).add_filter("PNG, JPG", &["png", "jpg", "jpeg"]);
+                self.look(move |_| Ok(window.pick_file()), |app, r| {
+                    if let Ok(Some(file)) = r {
+                        app.upload_preview(file);
+                    }
+                });
+            }
         }
     }
 }
@@ -997,7 +1028,7 @@ impl eframe::App for App {
         while let Ok(done) = self.rx.try_recv() {
             done(self);
         }
-        if self.busy && self.close_at.is_none() && ctx.input(|i| i.viewport().close_requested()) {
+        if (self.busy || !self.uplink.uploading.is_empty()) && self.close_at.is_none() && ctx.input(|i| i.viewport().close_requested()) {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             self.say(t("Please wait until this is finished."));
         }

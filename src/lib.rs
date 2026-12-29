@@ -18,5 +18,6 @@ pub mod resets;
 pub mod settings;
 pub mod ui;
 pub mod updater;
+pub mod uplink;
 #[cfg_attr(not(windows), path = "linux.rs")]
 pub mod win;

@@ -10,6 +10,7 @@ use launcher::lang;
 use launcher::mods::ModFolder;
 use launcher::releases::{Answer, Net, Web};
 use launcher::ui::App;
+use launcher::uplink::{self, Done, Item, Reply, Request, Visibility};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -103,6 +104,12 @@ fn a_player_can_do_everything() -> Res<()> {
     lang::choose("en");
     let mut env = Env::new(root.join("data"), root.join("docs"), root.join("saves"));
     env.is_game_running = Box::new(|| false);
+    env.steam = Box::new(|_, r| Ok(match r {
+        Request::Mine => Reply::Mine([("Hyperscale Campus", 11, Visibility::Public), ("Test Rack", 12, Visibility::Private)].map(|(title, id, visibility)| Item {
+            id, title: title.into(), text: "My text".into(), picture: String::new(), visibility, tags: vec!["Machines".into()],
+        }).to_vec()),
+        Request::Upload(..) => Reply::Done(Done { id: 12, agreed: true, saved: true }),
+    }));
     let folder = ModFolder { env: Arc::new(Env::new(root.join("data"), root.join("docs"), root.join("saves"))), game: game.clone() };
     let is_on = |id: &str| folder.list().map(|all| all.iter().any(|m| m.id == id && m.on));
     let core = Core::new(env, NoApi(Web::new()), Some(game.root.clone()), None, vec![]);
@@ -197,6 +204,28 @@ fn a_player_can_do_everything() -> Res<()> {
     w.click("Saves");
     assert!(w.sees("Today"));
     w.picture("saves");
+    if uplink::POSSIBLE {
+        w.click("ModUplink");
+        assert!(w.sees("Hyperscale Campus, Machines, 11") && !w.sees("Upload to Steam"));
+        w.picture("uplink");
+        w.click("Update Test Rack");
+        assert!(w.sees("Choose the mod folder") && w.sees("Upload to Steam"));
+        w.picture("upload");
+        // The folder decides which item it is, so nothing goes up twice.
+        w.click("Cancel");
+        w.click("Upload a mod");
+        write(root.join("Rack/mod.json"), r#"{"name":"Rack","workshop_id":12}"#);
+        w.0.state_mut().upload_folder(root.join("Rack"));
+        w.wait();
+        assert!(w.sees("Update Test Rack") && !w.sees("Upload a new mod"));
+        w.click("Upload to Steam");
+        assert!(w.sees("Test Rack is on the Workshop") && !w.sees("Upload to Steam"));
+        w.click("Update Test Rack");
+        w.click("Upload to Steam");
+        assert!(w.sees("Upload to Steam"), "nothing goes up without a folder");
+        w.click("Cancel");
+        assert!(!w.sees("Upload to Steam"));
+    }
     w.click("Settings");
     w.picture("settings");
     w.click("Watch the log");
@@ -213,6 +242,15 @@ fn a_player_can_do_everything() -> Res<()> {
             for (tab, name) in [("My mods", "mods"), ("Get mods", "get"), ("Saves", "saves"), ("Settings", "settings")] {
                 w.click(&lang::t(tab));
                 w.picture(&format!("{name}-{code}{kind}"));
+            }
+            if uplink::POSSIBLE {
+                w.click("ModUplink");
+                w.picture(&format!("uplink-{code}{kind}"));
+                w.click(&lang::t("Upload a mod"));
+                w.picture(&format!("upload-{code}{kind}"));
+                w.0.get_by_label(&lang::t("Cancel")).scroll_to_me();
+                w.wait();
+                w.click(&lang::t("Cancel"));
             }
         }
     }

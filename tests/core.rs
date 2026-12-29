@@ -15,6 +15,7 @@ use launcher::releases::{self, Answer, Coop, Net, Release, Releases, Source, Sto
 use launcher::report::Report;
 use launcher::resets::Resets;
 use launcher::settings::{Setting, Val};
+use launcher::uplink::{self, Reply, Upload, Visibility};
 use regex::Regex;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -961,6 +962,34 @@ fn run(root: &Path) {
     write(lib.join("steamapps/appmanifest_5458740.acf"), "\"AppState\"\n{\n\t\"appid\"\t\t\"5458740\"\n\t\"buildid\"\t\t\"27393617\"\n}\n");
     ok(game.build() == "27393617", "game build: read from Steam's appmanifest");
     fs::remove_file(lib.join("steamapps/appmanifest_5458740.acf")).unwrap();
+
+    // ModUplink: what is checked and changed around an upload. Steam itself is never asked.
+    let up = root.join("up/Rack");
+    const MANIFEST: &str = "{\n  // my mod\n  \"name\": \"Rack\",\n  \"tags\": [\"Decor\", \"QoL\", \"v1\"],\n}";
+    write(up.join("mod.json"), MANIFEST);
+    write(up.join("Content/a.PAK"), "12345");
+    write(up.join("Thumbs.db"), "x");
+    let f = uplink::read_folder(&up).unwrap();
+    ok(f.name == "Rack" && f.tags == ["Decor", "QoL"] && f.item == 0 && f.files == 2, "uplink: reads the folder of a mod");
+    let mut u = Upload { folder: up.clone(), item: None, title: "é".repeat(64), text: "d".repeat(8000), tags: vec![], visibility: Visibility::Private, preview: None, note: String::new() };
+    ok(says(uplink::check(&u)).is_empty() && !says(uplink::check(&Upload { title: "é".repeat(65), ..u.clone() })).is_empty() && !says(uplink::check(&Upload { title: " ".into(), ..u.clone() })).is_empty()
+        && !says(uplink::check(&Upload { text: "d".repeat(8001), ..u.clone() })).is_empty() && !says(uplink::check(&Upload { note: "\0".into(), ..u.clone() })).is_empty(), "uplink: the limits of Steam");
+    uplink::save_item(&up, u64::MAX).unwrap();
+    ok(read(up.join("mod.json")).contains("// my mod") && uplink::read_folder(&up).unwrap().item == u64::MAX, "uplink: the number is saved, comments stay");
+    let other = says(uplink::check(&u));
+    u.item = Some(7);
+    ok(other.contains(&u64::MAX.to_string()) && says(uplink::check(&u)) == other, "uplink: never a second item or a wrong one for the same mod");
+    u.item = Some(u64::MAX);
+    ok(says(uplink::check(&u)).is_empty(), "uplink: an update of its own item");
+    uplink::stage(&up, &root.join("up/copy")).unwrap();
+    ok(all_files(root.join("up/copy")).len() == 2, "uplink: only files of the mod are copied");
+    write(up.join("preview.png"), vec![0; 1024 * 1024]);
+    ok(says(uplink::read_folder(&up)).contains("1 MB"), "uplink: a preview picture that is too large");
+    write(up.join("preview.png"), "x");
+    write(up.join("run.exe"), "x");
+    ok(says(uplink::read_folder(&up)).contains("run.exe") && says(uplink::read_folder(&root)).contains("mod.json"), "uplink: folders that can't be uploaded");
+    ok(matches!(uplink::answer_in(b"Setting breakpad\n{\"Ok\":{\"Mine\":[]}}\n"), Ok(Reply::Mine(x)) if x.is_empty()) && says(uplink::answer_in(b"{\"Err\":\"No\"}\n")) == "No" && !says(uplink::answer_in(b"noise")).is_empty(), "uplink: finds the answer between other lines");
+    ok(says(uplink::ask(&game, &uplink::Request::Mine)).contains("Steam library"), "uplink: a game without the Steam library");
 
     // Language
     let calls = Regex::new(r#"\b(?:t|tf|mark|create)\(\s*"((?:[^"\\]|\\.)*)""#).unwrap();

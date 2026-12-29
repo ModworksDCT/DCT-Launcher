@@ -1,5 +1,6 @@
 use crate::game::Game;
 use crate::lang::{t, tf};
+use crate::uplink::{self, Reply, Request};
 use crate::win;
 use sha2::{Digest, Sha256};
 use std::cmp::Ordering;
@@ -46,6 +47,7 @@ impl Error {
 
 type Check = Box<dyn Fn() -> bool + Send + Sync>;
 type Count = Box<dyn Fn(&Path) -> usize + Send + Sync>;
+type Steam = Box<dyn Fn(&Game, &Request) -> Res<Reply> + Send + Sync>;
 
 /// All folders the launcher uses. Tests point them at a temporary folder.
 pub struct Env {
@@ -60,6 +62,8 @@ pub struct Env {
     /// How many dctmk_mcp.exe run from inside a folder. An AI assistant starts it from the ModKit folder (ModKit 0.6.0),
     /// and while it runs, Windows does not let anyone move or delete that folder.
     pub mcp_running_in: Count,
+    /// Asks Steam about the Workshop. Tests answer themselves.
+    pub steam: Steam,
 }
 
 impl Env {
@@ -79,6 +83,7 @@ impl Env {
                 let root = folder_prefix(real.as_deref().unwrap_or(folder));
                 win::process_ids("dctmk_mcp.exe").filter_map(win::process_path).filter(|p| starts_with(p, &root)).count()
             }),
+            steam: Box::new(uplink::ask),
         }
     }
 

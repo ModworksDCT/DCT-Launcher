@@ -12,6 +12,7 @@ use crate::releases::{Net, Release, Releases, Source, Store};
 use crate::report::{GameRun, Report};
 use crate::resets::{Reset, Resets};
 use crate::updater;
+use crate::uplink::{Done, Item, Reply, Request, Upload};
 use crate::win;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -134,6 +135,24 @@ impl Core {
     }
     pub fn mods(&self) -> Res<ModFolder> {
         Ok(ModFolder { env: self.env.clone(), game: self.game()? })
+    }
+    pub fn my_items(&self) -> Res<Vec<Item>> {
+        match (self.env.steam)(&self.game()?, &Request::Mine)? {
+            Reply::Mine(items) => Ok(items),
+            Reply::Done(_) => Err(Error::Other("wrong answer".into())),
+        }
+    }
+    pub fn upload(&self, u: Upload) -> Res<Done> {
+        let copy = self.env.data_dir.join("upload");
+        let clear = || if copy.is_dir() { std::fs::remove_dir_all(&copy) } else { Ok(()) };
+        clear()?;
+        std::fs::create_dir_all(&copy)?;
+        let reply = (self.env.steam)(&self.game()?, &Request::Upload(u, copy.clone()));
+        _ = clear();
+        match reply? {
+            Reply::Done(done) => Ok(done),
+            Reply::Mine(_) => Err(Error::Other("wrong answer".into())),
+        }
     }
     pub fn profiles(&self) -> Res<Profiles> {
         Ok(Profiles { mods: self.mods()?, backups: self.backups.clone() })
