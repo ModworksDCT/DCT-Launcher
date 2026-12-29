@@ -534,5 +534,9 @@
   "Choose a preview picture": "プレビュー画像を選択",
   "PNG or JPG, smaller than 1 MB. Without one, the picture on the Workshop stays.": "1 MB 未満の PNG または JPG。選ばない場合、ワークショップの画像はそのまま残ります。",
   "What is new": "変更内容",
-  "Upload to Steam": "Steam にアップロード"
+  "Upload to Steam": "Steam にアップロード",
+  "{0} is installed twice": "{0} が二重にインストールされています",
+  "You have it from the launcher and from the Steam Workshop. If both are on, they can get in each other's way. Keep only one.": "ランチャーと Steam ワークショップの両方から入っています。両方をオンにすると、互いに干渉することがあります。どちらか一方だけを残してください。",
+  "Remove {0} from the launcher": "{0} をランチャーから削除",
+  "Unsubscribe in Steam": "Steam でサブスクリプションを解除"
 }

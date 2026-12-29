@@ -995,6 +995,10 @@ fn run(root: &Path) {
     ok(matches!(uplink::answer_in(b"Setting breakpad\n{\"Ok\":{\"Mine\":[]}}\n"), Ok(Reply::Mine(x)) if x.is_empty()) && says(uplink::answer_in(b"{\"Err\":\"No\"}\n")) == "No" && !says(uplink::answer_in(b"noise")).is_empty(), "uplink: finds the answer between other lines");
     ok(says(uplink::ask(&game, &uplink::Request::Mine)).contains("Steam library"), "uplink: a game without the Steam library");
 
+    let named = |id: &str, name: &str| Mod { id: id.into(), name: name.into(), ..Mod::default() };
+    let pairs = mods::twice(&[named("BigUPS", "UPS"), named("Chat", "Chat"), named("Cat", "Office Cat"), named("日", "日")], &[named("x", "Big UPS"), named("y", "Chat 2"), named("DerpTheCat", "office-cat"), named("", "")]);
+    ok(pairs.iter().map(|(a, b)| (a.id.as_str(), b.id.as_str())).collect::<Vec<_>>() == [("BigUPS", "x"), ("Cat", "DerpTheCat")], "duplicates: the same id or name here and on the Workshop");
+
     // Language
     let calls = Regex::new(r#"\b(?:t|tf|mark|create)\(\s*"((?:[^"\\]|\\.)*)""#).unwrap();
     let mut used = BTreeSet::new();

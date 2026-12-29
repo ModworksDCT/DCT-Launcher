@@ -217,6 +217,14 @@ fn text_of(m: &Value, name: &str, otherwise: &str) -> String {
     json::text(m, name).unwrap_or(otherwise).to_string()
 }
 
+/// Mods that are installed here and subscribed to on the Workshop. Authors may use another id there, so the name counts too.
+/// shortcut: two different mods with the same name look like one, compare the authors once that happens.
+pub fn twice(here: &[Mod], workshop: &[Mod]) -> Vec<(Mod, Mod)> {
+    let keys = |m: &Mod| [&m.id, &m.name].map(|s| s.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase());
+    let same = |a: &Mod, b: &Mod| keys(a).iter().any(|k| !k.is_empty() && keys(b).contains(k));
+    here.iter().filter_map(|m| Some((m.clone(), workshop.iter().find(|w| same(m, w))?.clone()))).collect()
+}
+
 impl ModFolder {
     fn approval_file(&self) -> PathBuf {
         self.game.mods().join("code_patches.txt")

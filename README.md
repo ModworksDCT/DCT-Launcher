@@ -66,6 +66,8 @@ Want your mods in the launcher? See [how to add your repo](https://github.com/Mo
 Steam then installs it and keeps it up to date, and **My mods** shows it. The game loads these mods itself, without the DCT ModKit:
 turn them on with **Add mods** in a new game, or **Change mods** in the save list. Profiles don't change them.
 
+If you have the same mod from the launcher and from the Workshop, the launcher tells you. It compares the id and the name, and you decide which one goes.
+
 ## ModUplink
 
 **ModUplink** is the page for modders. It lists your own mods on the Steam Workshop and uploads new mods and updates. Windows only for now.

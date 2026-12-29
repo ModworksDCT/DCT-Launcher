@@ -5,7 +5,7 @@ use crate::game::{Game, STEAM_APP_ID};
 use crate::game_log;
 use crate::installer::{self, Installer, Part, State};
 use crate::lang::{self, t};
-use crate::mods::{Mod, ModFolder, ModZip, Requires, is_id};
+use crate::mods::{Mod, ModFolder, ModZip, Requires, is_id, twice};
 use crate::options::Options;
 use crate::profiles::{ProfileList, Profiles};
 use crate::releases::{Net, Release, Releases, Source, Store};
@@ -38,6 +38,8 @@ pub struct Shown {
     pub modkit_update: String,
     pub mods: Vec<Mod>,
     pub subscribed: Vec<Mod>,
+    /// The same mod from here and from the Workshop.
+    pub twice: Vec<(Mod, Mod)>,
     pub profiles: Option<ProfileList>,
     pub profiles_problem: String,
     /// The version each mod can go back to.
@@ -197,6 +199,7 @@ impl Core {
         let mods = self.mods()?;
         s.mods = mods.list()?;
         s.subscribed = mods.subscribed().unwrap_or_default(); // Only a hint, so it may fail.
+        s.twice = twice(&s.mods, &s.subscribed);
         match self.profiles()?.list(&s.mods) {
             Ok(p) => s.profiles = p,
             Err(Error::User(text)) => s.profiles_problem = text, // The mods still work.

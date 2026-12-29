@@ -534,5 +534,9 @@
   "Choose a preview picture": "Vorschaubild wählen",
   "PNG or JPG, smaller than 1 MB. Without one, the picture on the Workshop stays.": "PNG oder JPG, kleiner als 1 MB. Ohne Auswahl bleibt das Bild im Workshop.",
   "What is new": "Was ist neu",
-  "Upload to Steam": "Zu Steam hochladen"
+  "Upload to Steam": "Zu Steam hochladen",
+  "{0} is installed twice": "{0} ist doppelt installiert",
+  "You have it from the launcher and from the Steam Workshop. If both are on, they can get in each other's way. Keep only one.": "Du hast den Mod aus dem Launcher und aus dem Steam Workshop. Sind beide an, können sie sich in die Quere kommen. Behalte nur einen.",
+  "Remove {0} from the launcher": "{0} aus dem Launcher entfernen",
+  "Unsubscribe in Steam": "In Steam abbestellen"
 }

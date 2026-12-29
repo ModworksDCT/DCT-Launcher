@@ -173,6 +173,20 @@ impl App {
                 });
             });
         }
+        for (m, w) in &s.twice {
+            note(ui, AMBER, |ui| {
+                text(ui, tf("{0} is installed twice", &[&mod_name(m)]), bold(15.0), AMBER);
+                p(ui, t("You have it from the launcher and from the Steam Workshop. If both are on, they can get in each other's way. Keep only one."));
+                ui.horizontal_wrapped(|ui| {
+                    if ui.add_enabled(!self.locked(), btn(Kind::Plain, tf("Remove {0} from the launcher", &[&mod_name(m)]))).clicked() {
+                        self.remove(m);
+                    }
+                    if ui.add(btn(Kind::Link, t("Unsubscribe in Steam")).label(tf("Open {0} in Steam", &[&w.name]))).clicked() {
+                        self.open_steam(&w.folder);
+                    }
+                });
+            });
+        }
         if !s.modkit_update.is_empty() {
             note(ui, LIME, |ui| {
                 p(ui, tf("DCT ModKit {0} is available.", &[&s.modkit_update]));

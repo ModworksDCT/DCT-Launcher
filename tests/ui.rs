@@ -207,6 +207,18 @@ fn a_player_can_do_everything() -> Res<()> {
     w.click("Saves");
     assert!(w.sees("Today"));
     w.picture("saves");
+
+    // The same mod from the Workshop, under another id.
+    assert!(!w.sees("is installed twice"));
+    write(game.workshop().join("3860051704/mod.json"), r#"{"id":"CablesPlus","name":"Longer Cables","version":"2.0.0"}"#);
+    w.0.key_press(Key::F5);
+    w.wait();
+    assert!(w.sees("Longer Cables is installed twice"));
+    w.click("My mods");
+    w.picture("twice");
+    w.click("Remove Longer Cables from the launcher");
+    w.click("Remove mod");
+    assert!(!w.sees("is installed twice") && !folder.list()?.iter().any(|m| m.id == "LongerCables"));
     if uplink::POSSIBLE {
         w.click("ModUplink");
         assert!(w.sees("Hyperscale Campus, Machines, 11") && !w.sees("Upload to Steam"));
