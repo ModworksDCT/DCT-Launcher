@@ -71,7 +71,7 @@ turn them on with **Add mods** in a new game, or **Change mods** in the save lis
 **ModUplink** is the page for modders. It lists your own mods on the Steam Workshop and uploads new mods and updates. Windows only for now.
 
 - Steam has to run, signed in with an account that owns the game. Steam shows the game as running while the launcher asks it something.
-- Choose the folder with `mod.json`. It may have up to 2 GB, and a `preview.png` or `preview.jpg` below 1 MB is taken as the picture.
+- Choose one of the packed mods on your PC (`%LOCALAPPDATA%\AITycoon\Saved\Mods`), or any other folder with `mod.json`. It may have up to 2 GB, and a `preview.png` or `preview.jpg` below 1 MB is taken as the picture.
 - After the first upload the launcher writes `workshop_id` into `mod.json`, so the next upload updates the same item.
 - A new mod is visible only to you until you change that. An update starts with the title, texts and categories from the Workshop.
 

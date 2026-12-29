@@ -6,6 +6,7 @@ use crate::game::Game;
 use crate::json;
 use crate::lang::{self, t, tf};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -113,6 +114,31 @@ fn mod_files(root: &Path) -> io::Result<Vec<PathBuf>> {
     Ok(all)
 }
 
+fn item_of(json: &Value) -> u64 {
+    match &json["workshop_id"] {
+        Value::String(n) => n.trim().parse().unwrap_or(0),
+        n => n.as_u64().unwrap_or(0),
+    }
+}
+
+/// A packed mod on this PC.
+#[derive(Clone, Debug)]
+pub struct Local {
+    pub path: PathBuf,
+    pub name: String,
+    pub item: u64,
+}
+/// The mods in a folder, by name. What is wrong with one is said once the player chooses it.
+pub fn locals(dir: &Path) -> Vec<Local> {
+    let read = |path: PathBuf| {
+        let json = json::read(&path.join("mod.json")).ok()?.unwrap_or_default();
+        Some(Local { name: json::text(&json, "name").map_or_else(|| name_of(&path), str::to_string), item: item_of(&json), path })
+    };
+    let mut all: Vec<_> = dirs(dir).unwrap_or_default().into_iter().filter_map(read).collect();
+    all.sort_by_key(|m| m.name.to_lowercase());
+    all
+}
+
 pub fn read_folder(path: &Path) -> Res<Folder> {
     let manifest = path.join("mod.json");
     if !manifest.is_file() {
@@ -134,17 +160,14 @@ pub fn read_folder(path: &Path) -> Res<Folder> {
         Ok(_) => return user(tf("mod.json has a mistake: {0}", &[&"{ }"])),
         Err(e) => return user(tf("mod.json has a mistake: {0}", &[&e])),
     };
-    let item = match &json["workshop_id"] {
-        serde_json::Value::String(n) => n.trim().parse().unwrap_or(0),
-        n => n.as_u64().unwrap_or(0),
-    };
     let preview = ["preview.png", "preview.jpg"].map(|n| path.join(n)).into_iter().find(|p| p.is_file());
     preview.as_deref().map_or(Ok(()), check_preview)?;
     Ok(Folder {
         name: json::text(&json, "name").map_or_else(|| name_of(path), str::to_string),
         text: json::text(&json, "description").unwrap_or_default().into(),
         tags: json["tags"].as_array().into_iter().flatten().filter_map(|x| x.as_str()).filter(|x| CATEGORIES.contains(x)).map(str::to_string).collect(),
-        path: path.into(), files: files.len(), bytes, item, preview,
+        item: item_of(&json),
+        path: path.into(), files: files.len(), bytes, preview,
     })
 }
 
@@ -177,10 +200,10 @@ pub fn check(u: &Upload) -> Res<()> {
     u.preview.as_deref().map_or(Ok(()), check_preview)
 }
 
-/// Writes the number of the item into mod.json. Comments and everything else stay.
+/// Writes the number of the item into mod.json, as text like the game does. Comments and everything else stay.
 pub fn save_item(folder: &Path, item: u64) -> io::Result<()> {
     let file = folder.join("mod.json");
-    write_text(&file, &json::set(&read_text(&file)?, &["workshop_id"], &item.to_string()))
+    write_text(&file, &json::set(&read_text(&file)?, &["workshop_id"], &format!("\"{item}\"")))
 }
 
 /// Copies what is uploaded, so nothing changes while Steam reads it.

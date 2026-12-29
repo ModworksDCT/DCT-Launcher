@@ -975,7 +975,11 @@ fn run(root: &Path) {
     ok(says(uplink::check(&u)).is_empty() && !says(uplink::check(&Upload { title: "é".repeat(65), ..u.clone() })).is_empty() && !says(uplink::check(&Upload { title: " ".into(), ..u.clone() })).is_empty()
         && !says(uplink::check(&Upload { text: "d".repeat(8001), ..u.clone() })).is_empty() && !says(uplink::check(&Upload { note: "\0".into(), ..u.clone() })).is_empty(), "uplink: the limits of Steam");
     uplink::save_item(&up, u64::MAX).unwrap();
-    ok(read(up.join("mod.json")).contains("// my mod") && uplink::read_folder(&up).unwrap().item == u64::MAX, "uplink: the number is saved, comments stay");
+    ok(read(up.join("mod.json")).contains("// my mod") && read(up.join("mod.json")).contains(&format!("\"{}\"", u64::MAX)) && uplink::read_folder(&up).unwrap().item == u64::MAX, "uplink: the number is saved, comments stay");
+    write(root.join("up/Zebra/mod.json"), r#"{"name":"a mod"}"#);
+    fs::create_dir_all(root.join("up/no mod")).unwrap();
+    let local = uplink::locals(&root.join("up"));
+    ok(local.iter().map(|m| m.name.as_str()).collect::<Vec<_>>() == ["a mod", "Rack"] && local[1].item == u64::MAX && uplink::locals(&root.join("nope")).is_empty(), "uplink: finds the packed mods on this PC");
     let other = says(uplink::check(&u));
     u.item = Some(7);
     ok(other.contains(&u64::MAX.to_string()) && says(uplink::check(&u)) == other, "uplink: never a second item or a wrong one for the same mod");

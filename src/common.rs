@@ -62,6 +62,8 @@ pub struct Env {
     /// How many dctmk_mcp.exe run from inside a folder. An AI assistant starts it from the ModKit folder (ModKit 0.6.0),
     /// and while it runs, Windows does not let anyone move or delete that folder.
     pub mcp_running_in: Count,
+    /// Where the game and its editor keep packed mods.
+    pub packed_mods: PathBuf,
     /// Asks Steam about the Workshop. Tests answer themselves.
     pub steam: Steam,
 }
@@ -83,6 +85,7 @@ impl Env {
                 let root = folder_prefix(real.as_deref().unwrap_or(folder));
                 win::process_ids("dctmk_mcp.exe").filter_map(win::process_path).filter(|p| starts_with(p, &root)).count()
             }),
+            packed_mods: win::local_app_data().join("AITycoon").join("Saved").join("Mods"),
             steam: Box::new(uplink::ask),
         }
     }

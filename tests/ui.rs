@@ -104,6 +104,9 @@ fn a_player_can_do_everything() -> Res<()> {
     lang::choose("en");
     let mut env = Env::new(root.join("data"), root.join("docs"), root.join("saves"));
     env.is_game_running = Box::new(|| false);
+    env.packed_mods = root.join("packed");
+    write(root.join("packed/Rack/mod.json"), r#"{"name":"Rack","workshop_id":"12"}"#);
+    write(root.join("packed/Lamp/mod.json"), r#"{"name":"Lamp"}"#);
     env.steam = Box::new(|_, r| Ok(match r {
         Request::Mine => Reply::Mine([("Hyperscale Campus", 11, Visibility::Public), ("Test Rack", 12, Visibility::Private)].map(|(title, id, visibility)| Item {
             id, title: title.into(), text: "My text".into(), picture: String::new(), visibility, tags: vec!["Machines".into()],
@@ -211,16 +214,21 @@ fn a_player_can_do_everything() -> Res<()> {
         w.click("Update Test Rack");
         assert!(w.sees("Choose the mod folder") && w.sees("Upload to Steam"));
         w.picture("upload");
-        // The folder decides which item it is, so nothing goes up twice.
         w.click("Cancel");
+        // A mod from the list brings its folder and its item along, so nothing goes up twice.
         w.click("Upload a mod");
-        write(root.join("Rack/mod.json"), r#"{"name":"Rack","workshop_id":12}"#);
-        w.0.state_mut().upload_folder(root.join("Rack"));
-        w.wait();
+        w.click("Choose a mod");
+        w.picture("choose");
+        w.click("Rack");
         assert!(w.sees("Update Test Rack") && !w.sees("Upload a new mod"));
+        w.click("Choose a mod");
+        w.click("Lamp");
+        assert!(w.sees("Upload a new mod") && !w.sees("Update Test Rack"), "nothing stays of the mod chosen before");
+        w.click("Cancel");
+        w.click("Update Test Rack");
         w.click("Upload to Steam");
         assert!(w.sees("Test Rack is on the Workshop") && !w.sees("Upload to Steam"));
-        w.click("Update Test Rack");
+        w.click("Update Hyperscale Campus");
         w.click("Upload to Steam");
         assert!(w.sees("Upload to Steam"), "nothing goes up without a folder");
         w.click("Cancel");

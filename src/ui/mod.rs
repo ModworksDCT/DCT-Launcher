@@ -981,8 +981,9 @@ impl App {
             }
             Pick::Upload => {
                 let mut window = window.set_title(t("Choose the mod folder"));
-                if uplink::packed_mods().is_dir() {
-                    window = window.set_directory(uplink::packed_mods());
+                let packed = &self.core.env.packed_mods;
+                if packed.is_dir() {
+                    window = window.set_directory(packed);
                 }
                 self.look(move |_| Ok(window.pick_folder()), |app, r| {
                     if let Ok(Some(folder)) = r {

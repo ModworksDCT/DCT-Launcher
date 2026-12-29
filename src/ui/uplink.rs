@@ -2,9 +2,9 @@
 use super::dialogs::Ask;
 use super::look::*;
 use super::{App, Pick, Tab};
+use crate::common::name_of as file_name;
 use crate::lang::{mark, t, tf};
-use crate::uplink::{self, CATEGORIES, Folder, Item, Upload, Visibility};
-use crate::win;
+use crate::uplink::{self, CATEGORIES, Folder, Item, Local, Upload, Visibility};
 use eframe::egui::{self, Align, ColorImage, ComboBox, Layout, Margin, Rect, Spinner, TextureHandle, Ui, pos2, vec2};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -24,6 +24,8 @@ pub(super) struct Uplink {
     asking: bool,
     pictures: HashMap<u64, TextureHandle>,
     form: Option<Form>,
+    /// The packed mods on this PC, read when the form opens.
+    locals: Vec<Local>,
     /// The title of the mod that goes up now.
     pub(super) uploading: String,
 }
@@ -82,6 +84,13 @@ impl App {
         });
     }
 
+    fn open_form(&mut self, item: Option<&Item>) {
+        self.uplink.locals = uplink::locals(&self.core.env.packed_mods);
+        self.uplink.form = Some(item.map_or_else(Form::new, Form::of));
+        if let Some(path) = item.and_then(|x| self.uplink.locals.iter().find(|m| m.item == x.id)).map(|m| m.path.clone()) {
+            self.upload_folder(path);
+        }
+    }
     pub fn upload_folder(&mut self, path: PathBuf) {
         let folder = match uplink::read_folder(&path) {
             Ok(f) => f,
@@ -130,7 +139,7 @@ impl App {
                     if done.saved {
                         app.say(tf("{0} is on the Workshop", &[&name]));
                     } else {
-                        app.say_bad(tf("{0} is on the Workshop, but mod.json could not be changed. Add this line to it: \"workshop_id\": {1}", &[&name, &done.id]));
+                        app.say_bad(tf("{0} is on the Workshop, but mod.json could not be changed. Add this line to it: \"workshop_id\": \"{1}\"", &[&name, &done.id]));
                     }
                     if !done.agreed {
                         let texts = vec![t("Steam only shows your mods to others after you accept the Workshop agreement. You do that once, on a page of Steam.")];
@@ -153,7 +162,7 @@ impl App {
         self.head(ui, "ModUplink", &t("Upload your own mods to the Steam Workshop, and keep them up to date."), |app, ui| {
             if app.uplink.form.is_none() {
                 if ui.add_enabled(matches!(app.uplink.mine, Some(Ok(_))) && app.uplink.uploading.is_empty(), btn(Kind::Go, t("Upload a mod")).icon(Icon::Upload)).clicked() {
-                    app.uplink.form = Some(Form::new());
+                    app.open_form(None);
                 }
                 if ui.add_enabled(!app.uplink.asking && app.uplink.uploading.is_empty(), btn(Kind::Plain, t("Load again"))).clicked() {
                     app.load_mine();
@@ -208,7 +217,7 @@ impl App {
         });
         let (update, mut end) = r.inner;
         if update || (click.clicked() && self.uplink.uploading.is_empty()) {
-            self.uplink.form = Some(Form::of(x));
+            self.open_form(Some(x));
         }
         let painter = ui.painter();
         let (at, y) = (rect.left() + 10.0, rect.center().y);
@@ -227,10 +236,22 @@ impl App {
 
     fn upload_form(&mut self, ui: &mut Ui, mut form: Form) {
         let free = self.uplink.uploading.is_empty();
-        let (mut go, mut cancel) = (false, false);
+        let (mut go, mut cancel, mut chosen) = (false, false, None);
         ui.add_enabled_ui(free, |ui| panel(ui, |ui| {
             h2(ui, form.item.as_ref().map_or_else(|| t("Upload a new mod"), |x| tf("Update {0}", &[&x.1])));
             ui.horizontal_wrapped(|ui| {
+                if !self.uplink.locals.is_empty() {
+                    let now = form.folder.as_ref().map(|f| &f.path);
+                    let name = now.map_or_else(|| t("Choose a mod"), |p| self.uplink.locals.iter().find(|m| m.path == *p).map_or_else(|| file_name(p), |m| m.name.clone()));
+                    let r = ComboBox::from_id_salt("mod").selected_text(name).width(260.0).height(400.0).show_ui(ui, |ui| {
+                        for m in &self.uplink.locals {
+                            if ui.selectable_label(now == Some(&m.path), &m.name).clicked() {
+                                chosen = Some(m.path.clone());
+                            }
+                        }
+                    });
+                    named(ui, &r.response, &t("Choose a mod"));
+                }
                 if ui.add(btn(Kind::Plain, t("Choose the mod folder")).icon(Icon::Folder)).clicked() {
                     self.pick = Some(Pick::Upload);
                 }
@@ -277,6 +298,11 @@ impl App {
         if !cancel {
             self.uplink.form = Some(form);
         }
+        if let Some(path) = chosen {
+            // Another mod is another upload. Nothing of the one before may stay.
+            self.uplink.form = Some(Form::new());
+            self.upload_folder(path);
+        }
         if go {
             self.upload();
         }
@@ -297,9 +323,4 @@ fn join_tags(x: &Item) -> String {
 fn long_field(ui: &mut Ui, value: &mut String, name: &str, rows: usize) {
     let r = ui.add(egui::TextEdit::multiline(value).desired_rows(rows).desired_width(f32::INFINITY).margin(Margin::symmetric(10, 7)).text_color(INK).background_color(RACK));
     named(ui, &r, name);
-}
-
-/// Where the game's editor and the game itself keep packed mods.
-pub(super) fn packed_mods() -> PathBuf {
-    win::local_app_data().join("AITycoon").join("Saved").join("Mods")
 }
