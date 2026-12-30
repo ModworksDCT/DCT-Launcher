@@ -1,9 +1,6 @@
-//! Puts the icon, the name and the version into the exe of Windows.
+//! Puts the icon, the name and the version into the exe.
 fn main() {
     println!("cargo:rerun-if-changed=assets/app.ico");
-    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
-        return;
-    }
     // The library is in the game folder. Only the run that asks Steam loads it, see src/uplink.rs.
     println!("cargo:rustc-link-arg=/DELAYLOAD:steam_api64.dll");
     println!("cargo:rustc-link-lib=delayimp");

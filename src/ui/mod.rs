@@ -35,9 +35,6 @@ const WIDE: f32 = 880.0;
 
 /// A message box, for the time before and after the window.
 pub fn message(text: &str, bad: bool) {
-    // Linux may have no program that shows a message box.
-    #[cfg(not(windows))]
-    eprintln!("{text}");
     let level = if bad { rfd::MessageLevel::Error } else { rfd::MessageLevel::Info };
     rfd::MessageDialog::new().set_title(NAME).set_level(level).set_description(text).show();
 }
@@ -593,11 +590,10 @@ impl App {
         self.settle(|app| {
             app.job(|core| core.play(), |app, r| match r {
                 Err(e) => app.say_bad(e.shown()),
-                Ok((saved, close, loads)) => {
+                Ok((saved, close)) => {
                     let saved = if saved { t("Saves backed up for today.") } else { String::new() };
                     let closes = if close { t("The launcher closes now.") } else { String::new() };
-                    let later = if loads { String::new() } else { t("Proton sets the game up at this first start. Mods load from the next start with Play on.") };
-                    app.say(join([saved, t("Starting DataCenter Tycoon through Steam"), later, closes], " "));
+                    app.say(join([saved, t("Starting DataCenter Tycoon through Steam"), closes], " "));
                     app.close_at = close.then(|| Instant::now() + Duration::from_millis(2500));
                 }
             });
@@ -803,7 +799,7 @@ impl App {
                     self.go(tab);
                 }
             }
-            if crate::uplink::POSSIBLE && item(ui, Icon::Upload, "ModUplink", self.tab == Tab::Uplink, false).clicked() {
+            if item(ui, Icon::Upload, "ModUplink", self.tab == Tab::Uplink, false).clicked() {
                 self.open_uplink();
             }
             let line = |ui: &mut Ui| {

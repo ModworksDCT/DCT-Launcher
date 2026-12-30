@@ -12,8 +12,6 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-/// Windows only for now: on Linux the game brings no Steam library that a Linux program can load.
-pub const POSSIBLE: bool = cfg!(windows);
 const HELPER: &str = "--steam-helper";
 /// The categories of the game's Workshop.
 pub const CATEGORIES: [&str; 9] = ["Content", "Machines", "Decor", "Cosmetics", "Systems", "Layouts", "Translation", "QoL", "Tweaks"];
@@ -257,14 +255,6 @@ pub fn handle(args: &[String]) -> bool {
     true
 }
 
-#[cfg(not(windows))]
-mod steam {
-    pub fn answer(_: &std::path::Path, _: super::Request) -> Result<super::Reply, String> {
-        Err("Windows only".into())
-    }
-}
-
-#[cfg(windows)]
 mod steam {
     use super::*;
     use crate::game::STEAM_APP_ID;

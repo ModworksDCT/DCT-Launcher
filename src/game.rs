@@ -22,7 +22,7 @@ impl Game {
         Game { root: root.into() }
     }
     pub fn win64(&self) -> PathBuf {
-        self.root.join("AITycoon").join("Binaries").join("Win64")
+        self.root.join(r"AITycoon\Binaries\Win64")
     }
     pub fn ue4ss(&self) -> PathBuf {
         self.win64().join("ue4ss")
@@ -63,7 +63,11 @@ impl Game {
 
     /// Looks through every Steam library for the game.
     pub fn find() -> Option<PathBuf> {
-        win::steam_folders().into_iter().flat_map(|s| libraries(&full(&s))).map(|l| in_library(&l)).find(|p| Game::is_game(p))
+        let steam = [
+            win::registry_text(true, r"Software\Valve\Steam", "SteamPath"),
+            win::registry_text(false, r"SOFTWARE\WOW6432Node\Valve\Steam", "InstallPath"),
+        ];
+        steam.into_iter().flatten().flat_map(|s| libraries(&full(Path::new(&s)))).map(|l| in_library(&l)).find(|p| Game::is_game(p))
     }
 }
 
@@ -72,17 +76,9 @@ fn manifest(apps: &Path) -> PathBuf {
 }
 
 pub fn libraries(steam: &Path) -> Vec<PathBuf> {
-    let vdf = read_text(&steam.join("steamapps").join("libraryfolders.vdf")).unwrap_or_default();
+    let vdf = read_text(&steam.join(r"steamapps\libraryfolders.vdf")).unwrap_or_default();
     let more = Regex::new(r#""path"\s+"([^"]+)""#).unwrap();
-    let named = more.captures_iter(&vdf).map(|m| PathBuf::from(m[1].replace(r"\\", r"\")));
-    std::iter::once(steam.to_path_buf()).chain(named.flat_map(|l| [outside_flatpak(steam, &l), Some(l)]).flatten()).collect()
-}
-
-/// In Flatpak, Steam takes its own folder ~/.var/app/com.valvesoftware.Steam for the home folder, and names libraries that way.
-fn outside_flatpak(steam: &Path, library: &Path) -> Option<PathBuf> {
-    let inner = steam.ancestors().find(|p| p.ends_with(".var/app/com.valvesoftware.Steam"))?;
-    let homes = [inner.ancestors().nth(3)?.to_path_buf(), win::user_profile()];
-    homes.iter().find_map(|h| library.strip_prefix(h).ok()).map(|rest| inner.join(rest))
+    std::iter::once(steam.to_path_buf()).chain(more.captures_iter(&vdf).map(|m| m[1].replace(r"\\", r"\").into())).collect()
 }
 
 pub fn in_library(library: &Path) -> PathBuf {
