@@ -10,6 +10,7 @@ use launcher::lang;
 use launcher::mods::ModFolder;
 use launcher::releases::{Answer, Net, Web};
 use launcher::ui::App;
+use launcher::uplink::{Done, Item, Reply, Request, Visibility};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -84,7 +85,8 @@ fn write(file: PathBuf, text: &str) {
 #[test]
 fn a_player_can_do_everything() -> Res<()> {
     let root = std::env::temp_dir().join(format!("dct-launcher-ui-{}", std::process::id()));
-    let game = Game::new(root.join("DataCenter Tycoon"));
+    let game = Game::new(root.join("steamapps/common/DataCenter Tycoon"));
+    write(game.workshop().join("3860441728/mod.json"), r#"{"id":"DerpTheCat","name":"Office Cat","version":"0.3.0","author":"EvilGnome93"}"#);
     write(game.win64().join("AITycoon-Win64-Shipping.exe"), "fake");
     write(root.join("saves/My company.sav"), "one");
     for (id, json) in [
@@ -102,6 +104,15 @@ fn a_player_can_do_everything() -> Res<()> {
     lang::choose("en");
     let mut env = Env::new(root.join("data"), root.join("docs"), root.join("saves"));
     env.is_game_running = Box::new(|| false);
+    env.packed_mods = root.join("packed");
+    write(root.join("packed/Rack/mod.json"), r#"{"name":"Rack","workshop_id":"12"}"#);
+    write(root.join("packed/Lamp/mod.json"), r#"{"name":"Lamp"}"#);
+    env.steam = Box::new(|_, r| Ok(match r {
+        Request::Mine => Reply::Mine([("Hyperscale Campus", 11, Visibility::Public), ("Test Rack", 12, Visibility::Private)].map(|(title, id, visibility)| Item {
+            id, title: title.into(), text: "My text".into(), picture: String::new(), visibility, tags: vec!["Machines".into()],
+        }).to_vec()),
+        Request::Upload(..) => Reply::Done(Done { id: 12, agreed: true, saved: true }),
+    }));
     let folder = ModFolder { env: Arc::new(Env::new(root.join("data"), root.join("docs"), root.join("saves"))), game: game.clone() };
     let is_on = |id: &str| folder.list().map(|all| all.iter().any(|m| m.id == id && m.on));
     let core = Core::new(env, NoApi(Web::new()), Some(game.root.clone()), None, vec![]);
@@ -113,6 +124,8 @@ fn a_player_can_do_everything() -> Res<()> {
     w.click("Install mod support");
     assert!(w.sees("Solar Roof") && w.sees("My mods"), "the setup ends with the mods");
     w.picture("mods");
+
+    assert!(w.sees("From the Steam Workshop: 1") && w.sees("Office Cat, EvilGnome93, 0.3.0"));
 
     // Settings are saved at once.
     w.click("Solar Roof, Alex, 1.2.0");
@@ -139,6 +152,14 @@ fn a_player_can_do_everything() -> Res<()> {
     w.click("Get mods");
     assert!(w.sees("Longer Cables") && w.sees("Installed") == false);
     w.picture("get");
+    assert!(w.sees("Workshop 4") && !w.sees("Community 0") && w.sees("Open Magic Shelf in Steam") && w.sees("Subscribed") && !w.sees("Open Office Cat in Steam"));
+    w.click("Workshop 4");
+    assert!(!w.sees("Longer Cables"));
+    let shelf = w.0.get_all_by_label_contains("Magic Shelf, ").next().unwrap().accesskit_node().label().unwrap();
+    w.click(&shelf);
+    assert!(w.sees("Subscribe on the Steam page"));
+    w.picture("workshop");
+    w.click("All 10");
     w.click("Install Longer Cables");
     assert!(is_on("LongerCables")? && w.sees("Installed"));
     let name = w.0.get_all_by_label_contains("Longer Cables, ").next().unwrap().accesskit_node().label().unwrap();
@@ -186,6 +207,43 @@ fn a_player_can_do_everything() -> Res<()> {
     w.click("Saves");
     assert!(w.sees("Today"));
     w.picture("saves");
+
+    // The same mod from the Workshop, under another id.
+    assert!(!w.sees("is installed twice"));
+    write(game.workshop().join("3860051704/mod.json"), r#"{"id":"CablesPlus","name":"Longer Cables","version":"2.0.0"}"#);
+    w.0.key_press(Key::F5);
+    w.wait();
+    assert!(w.sees("Longer Cables is installed twice"));
+    w.click("My mods");
+    w.picture("twice");
+    w.click("Remove Longer Cables from the launcher");
+    w.click("Remove mod");
+    assert!(!w.sees("is installed twice") && !folder.list()?.iter().any(|m| m.id == "LongerCables"));
+    w.click("ModUplink");
+    assert!(w.sees("Hyperscale Campus, Machines, 11") && !w.sees("Upload to Steam"));
+    w.picture("uplink");
+    w.click("Update Test Rack");
+    assert!(w.sees("Choose the mod folder") && w.sees("Upload to Steam"));
+    w.picture("upload");
+    w.click("Cancel");
+    // A mod from the list brings its folder and its item along, so nothing goes up twice.
+    w.click("Upload a mod");
+    w.click("Choose a mod");
+    w.picture("choose");
+    w.click("Rack");
+    assert!(w.sees("Update Test Rack") && !w.sees("Upload a new mod"));
+    w.click("Choose a mod");
+    w.click("Lamp");
+    assert!(w.sees("Upload a new mod") && !w.sees("Update Test Rack"), "nothing stays of the mod chosen before");
+    w.click("Cancel");
+    w.click("Update Test Rack");
+    w.click("Upload to Steam");
+    assert!(w.sees("Test Rack is on the Workshop") && !w.sees("Upload to Steam"));
+    w.click("Update Hyperscale Campus");
+    w.click("Upload to Steam");
+    assert!(w.sees("Upload to Steam"), "nothing goes up without a folder");
+    w.click("Cancel");
+    assert!(!w.sees("Upload to Steam"));
     w.click("Settings");
     w.picture("settings");
     w.click("Watch the log");
@@ -203,6 +261,13 @@ fn a_player_can_do_everything() -> Res<()> {
                 w.click(&lang::t(tab));
                 w.picture(&format!("{name}-{code}{kind}"));
             }
+            w.click("ModUplink");
+            w.picture(&format!("uplink-{code}{kind}"));
+            w.click(&lang::t("Upload a mod"));
+            w.picture(&format!("upload-{code}{kind}"));
+            w.0.get_by_label(&lang::t("Cancel")).scroll_to_me();
+            w.wait();
+            w.click(&lang::t("Cancel"));
         }
     }
     drop(w);

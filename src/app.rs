@@ -5,13 +5,14 @@ use crate::game::{Game, STEAM_APP_ID};
 use crate::game_log;
 use crate::installer::{self, Installer, Part, State};
 use crate::lang::{self, t};
-use crate::mods::{Mod, ModFolder, ModZip, Requires, is_id};
+use crate::mods::{Mod, ModFolder, ModZip, Requires, is_id, twice};
 use crate::options::Options;
 use crate::profiles::{ProfileList, Profiles};
 use crate::releases::{Net, Release, Releases, Source, Store};
 use crate::report::{GameRun, Report};
 use crate::resets::{Reset, Resets};
 use crate::updater;
+use crate::uplink::{Done, Item, Reply, Request, Upload};
 use crate::win;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -36,6 +37,9 @@ pub struct Shown {
     pub modkit: Part,
     pub modkit_update: String,
     pub mods: Vec<Mod>,
+    pub subscribed: Vec<Mod>,
+    /// The same mod from here and from the Workshop.
+    pub twice: Vec<(Mod, Mod)>,
     pub profiles: Option<ProfileList>,
     pub profiles_problem: String,
     /// The version each mod can go back to.
@@ -109,15 +113,8 @@ impl Core {
         };
         let saved = read_text(&core.game_file()).ok().map(|x| PathBuf::from(x.trim())).filter(|p| Game::is_game(p));
         let path = game.or(saved).or_else(Game::find).filter(|p| Game::is_game(p));
-        if let Some(p) = path {
-            core.use_game(Game::new(full(&p)));
-        }
+        *core.game.lock().unwrap() = path.map(|p| Game::new(full(&p)));
         core
-    }
-
-    fn use_game(&self, g: Game) {
-        self.env.game_is(&g);
-        *self.game.lock().unwrap() = Some(g);
     }
 
     fn game_file(&self) -> PathBuf {
@@ -134,6 +131,24 @@ impl Core {
     pub fn mods(&self) -> Res<ModFolder> {
         Ok(ModFolder { env: self.env.clone(), game: self.game()? })
     }
+    pub fn my_items(&self) -> Res<Vec<Item>> {
+        match (self.env.steam)(&self.game()?, &Request::Mine)? {
+            Reply::Mine(items) => Ok(items),
+            Reply::Done(_) => Err(Error::Other("wrong answer".into())),
+        }
+    }
+    pub fn upload(&self, u: Upload) -> Res<Done> {
+        let copy = self.env.data_dir.join("upload");
+        let clear = || if copy.is_dir() { std::fs::remove_dir_all(&copy) } else { Ok(()) };
+        clear()?;
+        std::fs::create_dir_all(&copy)?;
+        let reply = (self.env.steam)(&self.game()?, &Request::Upload(u, copy.clone()));
+        _ = clear();
+        match reply? {
+            Reply::Done(done) => Ok(done),
+            Reply::Mine(_) => Err(Error::Other("wrong answer".into())),
+        }
+    }
     pub fn profiles(&self) -> Res<Profiles> {
         Ok(Profiles { mods: self.mods()?, backups: self.backups.clone() })
     }
@@ -142,7 +157,7 @@ impl Core {
         if !Game::is_game(folder) {
             return user(t("DataCenter Tycoon is not in this folder. In Steam, right-click the game and choose Manage, then Browse local files."));
         }
-        self.use_game(Game::new(folder));
+        *self.game.lock().unwrap() = Some(Game::new(folder));
         Ok(write_text(&self.game_file(), &folder.to_string_lossy())?)
     }
 
@@ -176,6 +191,8 @@ impl Core {
         }
         let mods = self.mods()?;
         s.mods = mods.list()?;
+        s.subscribed = mods.subscribed().unwrap_or_default(); // Only a hint, so it may fail.
+        s.twice = twice(&s.mods, &s.subscribed);
         match self.profiles()?.list(&s.mods) {
             Ok(p) => s.profiles = p,
             Err(Error::User(text)) => s.profiles_problem = text, // The mods still work.
@@ -223,55 +240,26 @@ impl Core {
         updater::start(&self.releases.download(&latest)?, &self.args)
     }
 
-    /// Proton has to let UE4SS load. False if that is not possible yet, because the game never ran.
-    #[cfg(not(windows))]
-    fn let_mods_load(&self) -> Res<bool> {
-        let g = self.game()?;
-        Ok((self.env.is_game_running)() || installer::ue4ss_state(&g)?.state != State::Ok || crate::proton::set_loader(&g, true)?)
-    }
-    #[cfg(windows)]
-    fn let_mods_load(&self) -> Res<bool> {
-        Ok(true)
-    }
-
-    /// After UE4SS is gone, Proton does not need the setting any more. It does no harm, so this may fail.
-    fn forget_loader(&self) {
-        #[cfg(not(windows))]
-        if let Ok(g) = self.game() && !g.win64().join("dwmapi.dll").exists() {
-            _ = crate::proton::set_loader(&g, false);
-        }
-    }
-
-    /// Returns whether saves were backed up, whether the launcher closes now, and whether mods will load.
-    pub fn play(&self) -> Res<(bool, bool, bool)> {
+    /// Returns whether saves were backed up, and whether the launcher closes now.
+    pub fn play(&self) -> Res<(bool, bool)> {
         let options = Options::load(&self.env);
         // The game may be running already, then its saves are in use.
         let saved = options.daily_backup && !(self.env.is_game_running)() && self.backups.daily()?.is_some();
-        let loads = self.let_mods_load()?;
         win::open(format!("steam://rungameid/{STEAM_APP_ID}"))?;
-        Ok((saved, options.close_on_play, loads))
+        Ok((saved, options.close_on_play))
     }
 
     pub fn setup(&self, step: &dyn Fn(i32)) -> Res<()> {
-        self.installer.install(&self.game()?, step)?;
-        // For players who start the game in Steam. "Play" tries it again and says what is wrong.
-        _ = self.let_mods_load();
-        Ok(())
+        self.installer.install(&self.game()?, step)
     }
     pub fn remove_support(&self) -> Res<bool> {
-        let gone = self.installer.remove(&self.game()?)?;
-        self.forget_loader();
-        Ok(gone)
+        self.installer.remove(&self.game()?)
     }
     pub fn reset(&self) -> Res<bool> {
-        let saved = self.resets.create(&self.game()?)?;
-        self.forget_loader();
-        Ok(saved)
+        self.resets.create(&self.game()?)
     }
     pub fn undo_reset(&self, id: &str) -> Res<()> {
-        self.resets.restore(&self.game()?, id)?;
-        _ = self.let_mods_load();
-        Ok(())
+        self.resets.restore(&self.game()?, id)
     }
 
     // Mods -------------------------------------------------------------------------------

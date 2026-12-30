@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.3.0
+
+- **Steam Workshop:** **Get mods** now also lists the mods from the game's Steam Workshop, with author and subscribers. **Open in Steam** takes you to the page where you subscribe
+- **My mods** shows the Workshop mods you subscribed to. You turn them on in the game, for each save
+- **Installed twice:** the launcher tells you when you have the same mod from the launcher and from the Workshop, and lets you remove one
+- **ModUplink:** the new page for modders lists your own Workshop mods and uploads them: new ones and updates, with title, description, categories, preview picture and change note. New mods start visible only to you
+- **No Linux version any more:** the launcher is for Windows only again. Version 1.2.0 for Linux keeps working, but gets no updates
+
 ## 1.2.0
 
 - **Linux:** the launcher now also runs natively on Linux. It finds Steam and the game, knows where Proton keeps the saves, and makes the setting that lets UE4SS load in Proton. See the README

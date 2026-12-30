@@ -83,6 +83,9 @@ fn number(n: i64) -> String {
 pub fn downloads(n: i64) -> String {
     if n == 1 { t("1 download") } else { tf("{0} downloads", &[&number(n)]) }
 }
+pub fn subscribers(n: i64) -> String {
+    if n == 1 { t("1 subscriber") } else { tf("{0} subscribers", &[&number(n)]) }
+}
 pub fn mb(bytes: u64) -> String {
     format!("{:.1} MB", bytes as f64 / 1048576.0).replace('.', &win::separators(locale()).0)
 }

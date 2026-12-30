@@ -181,14 +181,17 @@ pub fn is_id(id: &str) -> bool {
     !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
+/// The number of a Workshop item.
+pub fn is_item(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 20 && id.bytes().all(|c| c.is_ascii_digit())
+}
+
 pub fn order_file(g: &Game) -> PathBuf {
     g.mods().join("load_order.txt")
 }
 
 pub fn has_json(dir: &Path, sub: &str) -> bool {
-    // In any upper and lower case, because the game finds it that way on Linux too.
-    let all = dirs(dir).unwrap_or_default();
-    all.iter().filter(|d| eq_ci(&name_of(d), sub)).any(|d| entries(d).is_ok_and(|all| all.iter().any(|f| f.is_file() && has_ending(&name_of(f), ".json"))))
+    entries(&dir.join(sub)).is_ok_and(|all| all.iter().any(|f| f.is_file() && has_ending(&name_of(f), ".json")))
 }
 
 /// "requires": { "OtherMod": "1.2.0" }, where "" means any version. Ids that are not valid are left out.
@@ -210,6 +213,14 @@ fn approved_id(line: &str) -> &str {
 
 fn text_of(m: &Value, name: &str, otherwise: &str) -> String {
     json::text(m, name).unwrap_or(otherwise).to_string()
+}
+
+/// Mods that are installed here and subscribed to on the Workshop. Authors may use another id there, so the name counts too.
+/// shortcut: two different mods with the same name look like one, compare the authors once that happens.
+pub fn twice(here: &[Mod], workshop: &[Mod]) -> Vec<(Mod, Mod)> {
+    let keys = |m: &Mod| [&m.id, &m.name].map(|s| s.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase());
+    let same = |a: &Mod, b: &Mod| keys(a).iter().any(|k| !k.is_empty() && keys(b).contains(k));
+    here.iter().filter_map(|m| Some((m.clone(), workshop.iter().find(|w| same(m, w))?.clone()))).collect()
 }
 
 impl ModFolder {
@@ -264,7 +275,7 @@ impl ModFolder {
                 String::new()
             };
             let [patches, tweaks, has_parts, has_buildables] = ["patches", "tweaks", "parts", "buildables"].map(|sub| has_json(&d, sub));
-            let has_script = find(&d, json::text(&m, "main").unwrap_or("main.lua")).is_file();
+            let has_script = d.join(json::text(&m, "main").unwrap_or("main.lua")).is_file();
             let is_approved = approved.contains(&id);
             let allowed = !patches || is_approved;
             // Without permission only the patches stay off. A mod that has nothing else does nothing, so it counts as off.
@@ -301,6 +312,17 @@ impl ModFolder {
             }
         }
         found.sort_by_key(|m| (order.index_of(&m.id).unwrap_or(usize::MAX), m.id.to_lowercase()));
+        Ok(found)
+    }
+
+    /// Workshop mods on this PC. Steam and the game look after them, so they are only shown. folder is the item number.
+    pub fn subscribed(&self) -> Res<Vec<Mod>> {
+        let mut found: Vec<_> = dirs(&self.game.workshop())?.into_iter().filter_map(|d| {
+            let m = json::read(&d.join("mod.json")).ok()?.ok()?;
+            let (folder, id) = (name_of(&d), text_of(&m, "id", ""));
+            Some(Mod { name: text_of(&m, "name", &id), description: description(&m), version: text_of(&m, "version", ""), author: text_of(&m, "author", ""), id, folder, ..Mod::default() })
+        }).filter(|m| is_item(&m.folder)).collect();
+        found.sort_by_key(|m| m.name.to_lowercase());
         Ok(found)
     }
 
@@ -628,10 +650,8 @@ fn find_mod(names: &[String]) -> Res<String> {
 
 /// Where a file of a ZIP goes. Refuses everything outside of root.
 pub fn safe_path(root: &Path, relative: &str) -> Res<PathBuf> {
-    // Some ZIPs from Windows use "\\". For Linux that is a letter like any other, and so is the ":" of a drive.
-    let file = full(&root.join(relative.replace('\\', "/")));
-    let drive = !cfg!(windows) && relative.contains(':');
-    if is_inside(&file, root) && !drive { Ok(file) } else { user(t("This ZIP contains unsafe file paths. Nothing was installed.")) }
+    let file = full(&root.join(relative));
+    if is_inside(&file, root) { Ok(file) } else { user(t("This ZIP contains unsafe file paths. Nothing was installed.")) }
 }
 
 /// Writes one file of a ZIP. Its checksum is checked on the way.

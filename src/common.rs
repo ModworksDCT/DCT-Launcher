@@ -1,12 +1,12 @@
 use crate::game::Game;
 use crate::lang::{t, tf};
+use crate::uplink::{self, Reply, Request};
 use crate::win;
 use sha2::{Digest, Sha256};
 use std::cmp::Ordering;
 use std::fs;
 use std::io::{self, Read};
-use std::path::{Component, MAIN_SEPARATOR, MAIN_SEPARATOR_STR, Path, PathBuf};
-use std::sync::Mutex;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug)]
 pub enum Error {
@@ -32,11 +32,7 @@ impl Error {
         match self {
             Error::User(text) => text.clone(),
             Error::Io(e) if e.kind() == io::ErrorKind::PermissionDenied => {
-                if cfg!(windows) {
-                    t("Windows did not allow a change in this folder. Close programs that use it, or check its permissions.")
-                } else {
-                    t("The launcher is not allowed to change this folder. Check its permissions.")
-                }
+                t("Windows did not allow a change in this folder. Close programs that use it, or check its permissions.")
             }
             Error::Io(e) => tf("A file could not be read or changed: {0}", &[e]),
             Error::Other(e) => tf("Something unexpected went wrong: {0}", &[e]),
@@ -46,6 +42,7 @@ impl Error {
 
 type Check = Box<dyn Fn() -> bool + Send + Sync>;
 type Count = Box<dyn Fn(&Path) -> usize + Send + Sync>;
+type Steam = Box<dyn Fn(&Game, &Request) -> Res<Reply> + Send + Sync>;
 
 /// All folders the launcher uses. Tests point them at a temporary folder.
 pub struct Env {
@@ -53,13 +50,15 @@ pub struct Env {
     pub data_dir: PathBuf,
     /// Backups and removed mods.
     pub documents_dir: PathBuf,
-    saves: Mutex<PathBuf>,
-    /// Where the saves are if that depends on where the game is.
-    saves_of: Option<fn(&Game) -> PathBuf>,
+    pub saves_dir: PathBuf,
     pub is_game_running: Check,
     /// How many dctmk_mcp.exe run from inside a folder. An AI assistant starts it from the ModKit folder (ModKit 0.6.0),
     /// and while it runs, Windows does not let anyone move or delete that folder.
     pub mcp_running_in: Count,
+    /// Where the game and its editor keep packed mods.
+    pub packed_mods: PathBuf,
+    /// Asks Steam about the Workshop. Tests answer themselves.
+    pub steam: Steam,
 }
 
 impl Env {
@@ -70,38 +69,20 @@ impl Env {
         Env {
             data_dir,
             documents_dir,
-            saves: saves_dir.into(),
-            saves_of: None,
+            saves_dir,
             is_game_running: Box::new(|| win::process_ids("AITycoon-Win64-Shipping.exe").next().is_some()),
             mcp_running_in: Box::new(|folder| {
-                // Links are followed, because Linux names a running program by its real place.
-                let real = if cfg!(windows) { None } else { folder.canonicalize().ok() };
-                let root = folder_prefix(real.as_deref().unwrap_or(folder));
-                win::process_ids("dctmk_mcp.exe").filter_map(win::process_path).filter(|p| starts_with(p, &root)).count()
+                let root = folder_prefix(folder);
+                win::process_ids("dctmk_mcp.exe").filter_map(win::process_path).filter(|p| starts_with_ci(p, &root)).count()
             }),
+            packed_mods: win::local_app_data().join("AITycoon").join("Saved").join("Mods"),
+            steam: Box::new(uplink::ask),
         }
     }
 
-    #[cfg(windows)]
     pub fn default_folders() -> Env {
         let local = win::local_app_data();
         Env::new(Env::renamed(&local), Env::renamed(&win::documents()), local.join("AITycoon").join("Saved").join("SaveGames"))
-    }
-    #[cfg(not(windows))]
-    pub fn default_folders() -> Env {
-        let env = Env::new(Env::renamed(&win::local_app_data()), Env::renamed(&win::documents()), PathBuf::new());
-        Env { saves_of: Some(crate::proton::saves), ..env }
-    }
-
-    /// Empty while the launcher does not know the game yet, and the saves are inside its Proton folder.
-    pub fn saves_dir(&self) -> PathBuf {
-        self.saves.lock().unwrap_or_else(|e| e.into_inner()).clone()
-    }
-    /// Has to be called whenever another game folder is used.
-    pub fn game_is(&self, g: &Game) {
-        if let Some(of) = self.saves_of {
-            *self.saves.lock().unwrap_or_else(|e| e.into_inner()) = of(g);
-        }
     }
 
     /// The folder "ModRack Launcher" in parent. Up to 0.10 it was called "DCT Launcher": that folder is renamed once.
@@ -226,42 +207,21 @@ pub fn with_ending(path: &Path, ending: &str) -> PathBuf {
     p.into()
 }
 
-/// The whole path, without "." and "..".
 pub fn full(path: &Path) -> PathBuf {
-    let path = std::path::absolute(path).unwrap_or(path.to_path_buf());
-    if cfg!(windows) {
-        return path; // Windows takes ".." out itself, Linux does not
-    }
-    let mut out = PathBuf::new();
-    for c in path.components() {
-        if c == Component::ParentDir { _ = out.pop() } else { out.push(c) }
-    }
-    out
+    std::path::absolute(path).unwrap_or(path.to_path_buf())
 }
 
 fn folder_prefix(folder: &Path) -> String {
-    full(folder).to_string_lossy().trim_end_matches(MAIN_SEPARATOR).to_string() + MAIN_SEPARATOR_STR
+    full(folder).to_string_lossy().trim_end_matches('\\').to_string() + "\\"
 }
 
-/// Upper and lower case are only the same on Windows. On Linux they can name two different folders.
-fn starts_with(path: &Path, prefix: &str) -> bool {
-    let path = path.to_string_lossy();
-    if cfg!(windows) { path.to_lowercase().starts_with(&prefix.to_lowercase()) } else { path.starts_with(prefix) }
+fn starts_with_ci(path: &Path, prefix: &str) -> bool {
+    path.to_string_lossy().to_lowercase().starts_with(&prefix.to_lowercase())
 }
 
-/// Finds a file like the game does: in any upper and lower case, also on Linux.
-pub fn find(dir: &Path, relative: &str) -> PathBuf {
-    let mut at = dir.to_path_buf();
-    for part in relative.split(['/', '\\']).filter(|p| !p.is_empty()) {
-        let exact = at.join(part);
-        at = if exact.exists() { exact } else { entries(&at).unwrap_or_default().into_iter().find(|p| eq_ci(&name_of(p), part)).unwrap_or(exact) };
-    }
-    at
-}
-
-/// True if the path lies inside the folder, also with "..". On Windows also in other upper and lower case.
+/// True if the path lies inside the folder, also with ".." or other upper and lower case.
 pub fn is_inside(path: &Path, folder: &Path) -> bool {
-    starts_with(&full(path), &folder_prefix(folder))
+    starts_with_ci(&full(path), &folder_prefix(folder))
 }
 
 pub fn has_ending(name: &str, ending: &str) -> bool {

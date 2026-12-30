@@ -2,6 +2,7 @@
 pub mod dialogs;
 pub mod look;
 mod pages;
+mod uplink;
 pub mod words;
 
 use crate::app::{Along, Core, From, Shown, VERSION};
@@ -34,9 +35,6 @@ const WIDE: f32 = 880.0;
 
 /// A message box, for the time before and after the window.
 pub fn message(text: &str, bad: bool) {
-    // Linux may have no program that shows a message box.
-    #[cfg(not(windows))]
-    eprintln!("{text}");
     let level = if bad { rfd::MessageLevel::Error } else { rfd::MessageLevel::Info };
     rfd::MessageDialog::new().set_title(NAME).set_level(level).set_description(text).show();
 }
@@ -46,6 +44,7 @@ enum Tab {
     Mods,
     Get,
     Saves,
+    Uplink,
     Settings,
 }
 #[derive(Clone, Copy, PartialEq)]
@@ -55,6 +54,7 @@ enum Filter {
     Off,
     Own,
     Community,
+    Workshop,
 }
 #[derive(Clone, Copy, PartialEq)]
 enum Sort {
@@ -66,6 +66,8 @@ enum Sort {
 enum Pick {
     Zip,
     Folder,
+    Upload,
+    Preview,
 }
 type Then = Box<dyn FnOnce(&mut App) + Send>;
 
@@ -98,6 +100,7 @@ pub struct App {
     settings: Option<(String, Result<Vec<Setting>, String>)>,
     /// A number the player is still changing: mod, setting and value.
     draft: Option<(String, String, f64)>,
+    uplink: uplink::Uplink,
     dialog: Option<Dialog>,
     toast: Option<(String, bool, Instant)>,
     pick: Option<Pick>,
@@ -127,7 +130,7 @@ impl App {
         let mut app = App {
             core, ctx: ctx.clone(), tx, rx, turn: Arc::default(), running, s: None, tab: Tab::Mods, sel: String::new(), filter: Filter::All, query: String::new(),
             sort: Sort::Downloads, expanded: false, busy: false, pending: Cell::new(0), updating: false, step: -1, queue_on: BTreeMap::new(), queue_order: None, settings: None,
-            draft: None, dialog: None, toast: None, pick: None, close_at: None, focused: true,
+            draft: None, uplink: Default::default(), dialog: None, toast: None, pick: None, close_at: None, focused: true,
         };
         app.load(false);
         app
@@ -558,6 +561,11 @@ impl App {
         });
     }
 
+    /// The page has the button to subscribe.
+    fn open_steam(&mut self, item: &str) {
+        let page = format!("steam://url/CommunityFilePage/{item}");
+        self.run(move |_| Ok(win::open(page)?));
+    }
     fn open_page(&mut self, r: &Release) {
         let r = r.clone();
         self.run(move |_| {
@@ -575,21 +583,24 @@ impl App {
         if self.locked() {
             return;
         }
+        // Steam takes the upload for the running game.
+        if !self.uplink.uploading.is_empty() {
+            return self.say(t("Please wait until this is finished."));
+        }
         self.settle(|app| {
             app.job(|core| core.play(), |app, r| match r {
                 Err(e) => app.say_bad(e.shown()),
-                Ok((saved, close, loads)) => {
+                Ok((saved, close)) => {
                     let saved = if saved { t("Saves backed up for today.") } else { String::new() };
                     let closes = if close { t("The launcher closes now.") } else { String::new() };
-                    let later = if loads { String::new() } else { t("Proton sets the game up at this first start. Mods load from the next start with Play on.") };
-                    app.say(join([saved, t("Starting DataCenter Tycoon through Steam"), later, closes], " "));
+                    app.say(join([saved, t("Starting DataCenter Tycoon through Steam"), closes], " "));
                     app.close_at = close.then(|| Instant::now() + Duration::from_millis(2500));
                 }
             });
         });
     }
     fn update_launcher(&mut self) {
-        if self.busy {
+        if self.busy || !self.uplink.uploading.is_empty() {
             return;
         }
         (self.busy, self.updating) = (true, true);
@@ -788,6 +799,9 @@ impl App {
                     self.go(tab);
                 }
             }
+            if item(ui, Icon::Upload, "ModUplink", self.tab == Tab::Uplink, false).clicked() {
+                self.open_uplink();
+            }
             let line = |ui: &mut Ui| {
                 let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 9.0), Sense::hover());
                 ui.painter().hline(rect.shrink(6.0).x_range(), rect.center().y, Stroke::new(1.0, LINE));
@@ -961,6 +975,26 @@ impl App {
                     }
                 });
             }
+            Pick::Upload => {
+                let mut window = window.set_title(t("Choose the mod folder"));
+                let packed = &self.core.env.packed_mods;
+                if packed.is_dir() {
+                    window = window.set_directory(packed);
+                }
+                self.look(move |_| Ok(window.pick_folder()), |app, r| {
+                    if let Ok(Some(folder)) = r {
+                        app.upload_folder(folder);
+                    }
+                });
+            }
+            Pick::Preview => {
+                let window = window.set_title(t("Choose a preview picture")).add_filter("PNG, JPG", &["png", "jpg", "jpeg"]);
+                self.look(move |_| Ok(window.pick_file()), |app, r| {
+                    if let Ok(Some(file)) = r {
+                        app.upload_preview(file);
+                    }
+                });
+            }
         }
     }
 }
@@ -991,7 +1025,7 @@ impl eframe::App for App {
         while let Ok(done) = self.rx.try_recv() {
             done(self);
         }
-        if self.busy && self.close_at.is_none() && ctx.input(|i| i.viewport().close_requested()) {
+        if (self.busy || !self.uplink.uploading.is_empty()) && self.close_at.is_none() && ctx.input(|i| i.viewport().close_requested()) {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             self.say(t("Please wait until this is finished."));
         }

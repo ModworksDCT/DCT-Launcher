@@ -2,6 +2,7 @@
 use crate::common::*;
 use crate::json;
 use crate::lang::{self, t, tf};
+use crate::mods::is_item;
 use chrono::{DateTime, Local, Utc};
 use regex::Regex;
 use serde_json::Value;
@@ -40,6 +41,13 @@ pub struct Release {
     pub builds: Vec<String>,
     /// What the author says about co-op in the offered version, from a line like "Co-op: working".
     pub coop: Option<Coop>,
+}
+
+impl Release {
+    /// From the Steam Workshop, so Steam installs it. Every other release has a repo.
+    pub fn on_steam(&self) -> bool {
+        self.repo.is_empty()
+    }
 }
 
 /// What a release text says about its changes. Lines that start with "- " are a list.
@@ -156,6 +164,8 @@ impl Source {
 #[derive(Clone, Debug, Default)]
 pub struct Store {
     pub mods: Vec<Release>,
+    /// Mods in the game's Steam Workshop. id is the item number, downloads the subscribers. Steam installs them, not the launcher.
+    pub workshop: Vec<Release>,
     pub missing: Vec<String>,
 }
 
@@ -173,9 +183,8 @@ pub fn ue4ss() -> Release {
 pub const UE4SS_DLL_SHA: &str = "3843d81a8280096b0de3c750eebf15507e374c250dc551cbf07e7be7acc1e2ba";
 
 /// The file is ModRack-Launcher.exe from 1.0.0 on. Releases also carry DCT-Launcher.exe, which older launchers look for.
-pub const EXE_NAME: &str = if cfg!(windows) { "ModRack-Launcher.exe" } else { "ModRack-Launcher-linux-x86_64" };
+pub const EXE_NAME: &str = "ModRack-Launcher.exe";
 pub const OLD_EXE_NAME: &str = "DCT-Launcher.exe";
-pub const EXE_ENDING: &str = if cfg!(windows) { ".exe" } else { ".bin" };
 
 // Network ---------------------------------------------------------------------------------
 
@@ -210,7 +219,7 @@ pub struct Web(ureq::Agent);
 impl Web {
     pub fn new() -> Web {
         let mut c = ureq::Agent::config_builder().user_agent("ModRack-Launcher").https_only(true).http_status_as_error(false)
-            .tls_config(ureq::tls::TlsConfig::builder().provider(if cfg!(windows) { ureq::tls::TlsProvider::NativeTls } else { ureq::tls::TlsProvider::Rustls }).root_certs(ureq::tls::RootCerts::PlatformVerifier).build());
+            .tls_config(ureq::tls::TlsConfig::builder().provider(ureq::tls::TlsProvider::NativeTls).root_certs(ureq::tls::RootCerts::PlatformVerifier).build());
         if let Some(p) = crate::win::proxy().and_then(|p| ureq::Proxy::new(&format!("http://{p}")).ok()) {
             c = c.proxy(Some(p));
         }
@@ -263,6 +272,7 @@ struct Failure {
 struct Index {
     time: SystemTime,
     repos: HashMap<String, Value>,
+    workshop: Value,
 }
 
 #[derive(Default)]
@@ -341,7 +351,7 @@ impl Releases {
     pub fn remove_old_launchers(&self) {
         for f in entries(&self.cache).unwrap_or_default() {
             let name = name_of(&f);
-            if name.starts_with(&format!("{LAUNCHER_ID}-")) && name.ends_with(EXE_ENDING) {
+            if name.starts_with(&format!("{LAUNCHER_ID}-")) && name.ends_with(".exe") {
                 _ = fs::remove_file(f);
             }
         }
@@ -377,7 +387,20 @@ impl Releases {
                 }
             }
         }
-        Ok(Store { mods, missing })
+        Ok(Store { mods, workshop: self.workshop(refresh), missing })
+    }
+
+    /// From the index, or the last list if there is none now.
+    fn workshop(&self, refresh: bool) -> Vec<Release> {
+        let file = self.cache_file("workshop");
+        if let Some(index) = self.index(refresh) {
+            let list = parse_workshop(&index.workshop);
+            if !list.is_empty() {
+                _ = write_text(&file, &index.workshop.to_string());
+                return list;
+            }
+        }
+        read_text(&file).ok().and_then(|x| serde_json::from_str(&x).ok()).map(|x| parse_workshop(&x)).unwrap_or_default()
     }
 
     fn sources(&self, refresh: bool) -> Res<Vec<Source>> {
@@ -444,7 +467,7 @@ impl Releases {
             let all: Value = serde_json::from_str(&answer.text().ok()?).ok()?;
             let time = DateTime::parse_from_rfc3339(json::text(&all, "time")?).ok()?.into();
             let repos = all.get("repos")?.as_object()?.iter().map(|(k, v)| (k.to_lowercase(), v.clone())).collect();
-            return Some(Index { time, repos });
+            return Some(Index { time, repos, workshop: all.get("workshop").cloned().unwrap_or_default() });
         }
         None
     }
@@ -496,10 +519,17 @@ impl Releases {
         }
     }
 
+    /// A preview picture from the Workshop. Steam allows 1 MB.
+    pub fn picture(&self, url: &str) -> io::Result<Vec<u8>> {
+        let mut data = vec![];
+        self.net.get(url, QUICK)?.body.take(2 * 1024 * 1024).read_to_end(&mut data)?;
+        Ok(data)
+    }
+
     pub fn download(&self, r: &Release) -> Res<PathBuf> {
         let launcher = r.id == LAUNCHER_ID;
         fs::create_dir_all(&self.cache)?;
-        let file = self.cache.join(format!("{}-{}{}", r.id, &r.sha256[..12], if launcher { EXE_ENDING } else { ".zip" }));
+        let file = self.cache.join(format!("{}-{}{}", r.id, &r.sha256[..12], if launcher { ".exe" } else { ".zip" }));
         if file.is_file() && sha256(&file)? == r.sha256 {
             return Ok(file);
         }
@@ -566,11 +596,23 @@ fn limited_until(a: &Answer) -> Option<SystemTime> {
 
 // Reading releases -------------------------------------------------------------------------
 
+/// Entries that are not valid are left out.
+fn parse_workshop(list: &Value) -> Vec<Release> {
+    let read = |m: &Value| {
+        let text = |name: &str| json::text(m, name).unwrap_or_default().to_string();
+        let number = |name: &str| m.get(name).and_then(Value::as_i64).unwrap_or_default();
+        let (id, title) = (text("id"), text("title"));
+        (is_item(&id) && !title.is_empty()).then(|| Release {
+            id, title, author: text("author"), summary: text("summary"), downloads: number("subscribers"),
+            published: DateTime::from_timestamp(number("updated"), 0), ..Release::default()
+        })
+    };
+    list.as_array().into_iter().flatten().filter_map(read).collect()
+}
+
 pub fn parse_launcher(json: &str) -> Option<Release> {
-    // Linux had no launcher under the old name.
-    let names: &[&str] = if cfg!(windows) { &[EXE_NAME, OLD_EXE_NAME] } else { &[EXE_NAME] };
     let mut all: Vec<_> =
-        names.iter().flat_map(|name| parse(json, &Source::launcher(), Some(LAUNCHER_ID), Some(name)).unwrap_or_default()).collect();
+        [EXE_NAME, OLD_EXE_NAME].iter().flat_map(|name| parse(json, &Source::launcher(), Some(LAUNCHER_ID), Some(name)).unwrap_or_default()).collect();
     all.sort_by(|a, b| a.experimental.cmp(&b.experimental).then(compare_versions(&b.version, &a.version)));
     all.into_iter().next()
 }
