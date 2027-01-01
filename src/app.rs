@@ -138,6 +138,9 @@ impl Core {
         }
     }
     pub fn upload(&self, u: Upload) -> Res<Done> {
+        let Some(_only) = win::only_one("DCT-Launcher-upload") else {
+            return user(t("Another upload is still running. Try again when it is done."));
+        };
         let copy = self.env.data_dir.join("upload");
         let clear = || if copy.is_dir() { std::fs::remove_dir_all(&copy) } else { Ok(()) };
         clear()?;

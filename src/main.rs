@@ -22,6 +22,17 @@ fn main() {
     if updater::handle(&args) {
         return;
     }
+    if args.first().is_some_and(|a| a == uplink::COMMAND) {
+        let core = Core::new(env, Web::new(), arg("--game"), arg("--sources"), vec![]);
+        match uplink::command(&core, &args[1..]) {
+            Ok(answer) => println!("{answer}"),
+            Err(e) => {
+                eprintln!("{}", e.shown());
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
     let Some(_only) = win::only_one(if data.is_none() { "DCT-Launcher" } else { "DCT-Launcher-test" }) else {
         win::show_window(ui::NAME);
         return;

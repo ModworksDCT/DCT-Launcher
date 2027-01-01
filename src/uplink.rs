@@ -1,7 +1,8 @@
 //! ModUplink: lists the player's own mods on the Steam Workshop and uploads new versions.
 //! Steam shows the game as running until the process that asked it has ended. So a second, short run of the launcher asks Steam.
 //! It uses the steam_api64.dll of the game, so the launcher stays one file and starts without it.
-use crate::common::{Error, Res, dirs, has_ending, name_of, read_text, user, write_text};
+use crate::app::Core;
+use crate::common::{Error, Res, dirs, full, has_ending, name_of, read_text, user, write_text};
 use crate::game::Game;
 use crate::json;
 use crate::lang::{self, t, tf};
@@ -13,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 const HELPER: &str = "--steam-helper";
+pub const COMMAND: &str = "--workshop";
 /// The categories of the game's Workshop.
 pub const CATEGORIES: [&str; 9] = ["Content", "Machines", "Decor", "Cosmetics", "Systems", "Layouts", "Translation", "QoL", "Tweaks"];
 const ALLOWED: [&str; 11] = ["json", "txt", "md", "png", "jpg", "uplugin", "pak", "utoc", "ucas", "wav", "ogg"];
@@ -238,6 +240,49 @@ pub fn answer_in(output: &[u8]) -> Res<Reply> {
         Some(reply) => reply.map_err(Error::User),
         None => user(t("The connection to Steam broke off. Look at your mods on the Workshop before you try again.")),
     }
+}
+
+/// ModUplink without a window, for scripts and AI assistants. Answers in JSON, see the README.
+pub fn command(core: &Core, args: &[String]) -> Res<String> {
+    let (mut words, mut new, mut text, mut note) = (vec![], false, None, None);
+    let mut rest = args.iter();
+    while let Some(a) = rest.next() {
+        let mut value = || rest.next().ok_or_else(|| Error::User(format!("{a} needs a value.")));
+        match a.as_str() {
+            "--new" => new = true,
+            "--text" => text = Some(read_text(Path::new(value()?))?),
+            "--note" => note = Some(read_text(Path::new(value()?))?),
+            "--game" | "--data" | "--sources" => _ = value()?,
+            _ if a.starts_with("--") => return user(format!("Unknown option: {a}")),
+            _ => words.push(a.as_str()),
+        }
+    }
+    let json = match words[..] {
+        ["list"] => serde_json::to_string_pretty(&core.my_items()?),
+        ["upload", folder] => {
+            let f = read_folder(&full(Path::new(folder)))?;
+            let mine = core.my_items()?;
+            let old = mine.into_iter().find(|x| x.id == f.item);
+            // A lost workshop_id must not put the same mod on the Workshop twice.
+            if old.is_none() && (!new || f.item != 0) {
+                return user(if f.item == 0 {
+                    "mod.json has no workshop_id. Add it, or use --new for a mod that is not on the Workshop yet.".into()
+                } else {
+                    format!("None of your Workshop mods has the workshop_id {} from mod.json.", f.item)
+                });
+            }
+            // What is on the Workshop stays, unless it was given. Only the player makes a new mod public.
+            let (item, title, now, tags, visibility) = match old {
+                Some(x) => (Some(x.id), x.title, x.text, x.tags, x.visibility),
+                None => (None, f.name, f.text, f.tags, Visibility::Private),
+            };
+            let u = Upload { folder: f.path, item, title, text: text.unwrap_or(now), tags, visibility, preview: f.preview, note: note.unwrap_or_default() };
+            check(&u)?;
+            serde_json::to_string_pretty(&core.upload(u)?)
+        }
+        _ => return user("Use: --workshop list, or --workshop upload <mod folder> [--new] [--text <file>] [--note <file>]"),
+    };
+    json.map_err(|e| Error::Other(e.to_string()))
 }
 
 /// The second run. Returns false if this is a normal start.

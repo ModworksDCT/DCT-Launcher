@@ -974,6 +974,42 @@ fn run(root: &Path) {
     ok(matches!(uplink::answer_in(b"Setting breakpad\n{\"Ok\":{\"Mine\":[]}}\n"), Ok(Reply::Mine(x)) if x.is_empty()) && says(uplink::answer_in(b"{\"Err\":\"No\"}\n")) == "No" && !says(uplink::answer_in(b"noise")).is_empty(), "uplink: finds the answer between other lines");
     ok(says(uplink::ask(&game, &uplink::Request::Mine)).contains("Steam library"), "uplink: a game without the Steam library");
 
+    // ModUplink without a window
+    let sent = Arc::new(Mutex::new(vec![]));
+    let mut cli_env = Env::new(root.join("cli/data"), root.join("cli/documents"), root.join("cli/saves"));
+    let log = sent.clone();
+    cli_env.steam = Box::new(move |_, r| Ok(match r {
+        uplink::Request::Mine => Reply::Mine(vec![uplink::Item { id: 5, title: "On Steam".into(), text: "Long text".into(), picture: String::new(), visibility: Visibility::Public, tags: vec!["Machines".into(), "Own".into()] }]),
+        uplink::Request::Upload(u, _) => {
+            log.lock().unwrap().push(u.clone());
+            Reply::Done(uplink::Done { id: u.item.unwrap_or(9), agreed: true, saved: true })
+        }
+    }));
+    let core = launcher::app::Core::new(cli_env, FakeNet::default(), Some(game.root.clone()), None, vec![]);
+    let run = |args: &[&str]| uplink::command(&core, &args.iter().map(|a| a.to_string()).collect::<Vec<_>>());
+    let (cli, note) = (root.join("cli/Mod"), root.join("cli/note.txt"));
+    let (folder, note_at) = (cli.to_str().unwrap(), note.to_str().unwrap());
+    write(cli.join("mod.json"), r#"{"name":"In mod.json","description":"Short","tags":["QoL"]}"#);
+    write(&note, "\u{feff}Fixed: ü");
+    ok(run(&["list"]).unwrap().contains("On Steam"), "command line: lists the own mods");
+    ok(says(run(&["upload", folder])).contains("--new") && sent.lock().unwrap().is_empty(), "command line: a mod without a number is not uploaded as a new one by accident");
+    run(&["upload", folder, "--new"]).unwrap();
+    let u = sent.lock().unwrap().pop().unwrap();
+    ok(u.item.is_none() && u.title == "In mod.json" && u.text == "Short" && u.tags == ["QoL"] && u.visibility == Visibility::Private, "command line: a new mod is only visible to its author");
+    write(cli.join("mod.json"), r#"{"name":"In mod.json","workshop_id":"5"}"#);
+    ok(run(&["upload", folder, "--note", note_at]).unwrap().contains("\"id\": 5"), "command line: says which item it was");
+    let u = sent.lock().unwrap().pop().unwrap();
+    ok(u.item == Some(5) && u.title == "On Steam" && u.text == "Long text" && u.tags == ["Machines", "Own"] && u.visibility == Visibility::Public && u.note == "Fixed: ü", "command line: an update keeps what is on the Workshop");
+    run(&["upload", folder, "--text", note_at]).unwrap();
+    ok(sent.lock().unwrap().pop().unwrap().text == "Fixed: ü", "command line: a new description");
+    write(cli.join("mod.json"), r#"{"workshop_id":"6"}"#);
+    ok(says(run(&["upload", folder, "--new"])).contains('6') && says(run(&["upload", folder, "--notes", "x"])).contains("--notes") && says(run(&["upload", folder, "--note"])).contains("--note") && !says(run(&["upload"])).is_empty()
+        && sent.lock().unwrap().is_empty(), "command line: nothing goes up if something is wrong");
+    let busy = launcher::win::only_one("DCT-Launcher-upload");
+    write(cli.join("mod.json"), r#"{"workshop_id":"5"}"#);
+    ok(busy.is_some() && says(run(&["upload", folder])).contains("still running") && sent.lock().unwrap().is_empty(), "command line: one upload at a time");
+    drop(busy);
+
     let named = |id: &str, name: &str| Mod { id: id.into(), name: name.into(), ..Mod::default() };
     let pairs = mods::twice(&[named("BigUPS", "UPS"), named("Chat", "Chat"), named("Cat", "Office Cat"), named("日", "日")], &[named("x", "Big UPS"), named("y", "Chat 2"), named("DerpTheCat", "office-cat"), named("", "")]);
     ok(pairs.iter().map(|(a, b)| (a.id.as_str(), b.id.as_str())).collect::<Vec<_>>() == [("BigUPS", "x"), ("Cat", "DerpTheCat")], "duplicates: the same id or name here and on the Workshop");
