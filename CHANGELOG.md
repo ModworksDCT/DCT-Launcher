@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.4.0
+
+- **ModUplink from the command line:** scripts and AI assistants can list your Workshop mods and upload mods without the window. See the README
+
 ## 1.3.0
 
 - **Steam Workshop:** **Get mods** now also lists the mods from the game's Steam Workshop, with author and subscribers. **Open in Steam** takes you to the page where you subscribe

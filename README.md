@@ -62,6 +62,18 @@ If you have the same mod from the launcher and from the Workshop, the launcher t
 - After the first upload the launcher writes `workshop_id` into `mod.json`, so the next upload updates the same item.
 - A new mod is visible only to you until you change that. An update starts with the title, texts and categories from the Workshop.
 
+It also works without the window, for scripts and AI assistants:
+
+```powershell
+.\ModRack-Launcher.exe --workshop list | Out-String
+.\ModRack-Launcher.exe --workshop upload "C:\path\to\MyMod" --note note.txt | Out-String
+```
+
+- The answer is JSON. If something goes wrong, the exit code is 1 and the reason is on the error output.
+- `upload` updates the item with the `workshop_id` from `mod.json`. Title, description, categories and visibility stay as they are on the Workshop.
+- `--note <file>` is the change note and `--text <file>` a new description, both as UTF-8 text files.
+- `--new` uploads a mod that is not on the Workshop yet. It is visible only to you until you change that.
+
 ## Co-op
 
 Authors can say whether their mod works in co-op. **Get mods** and **My mods** show it as **Works in co-op**,

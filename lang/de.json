@@ -494,6 +494,7 @@
   "The texts contain a character that Steam does not allow.": "Die Texte enthalten ein Zeichen, das Steam nicht erlaubt.",
   "This mod.json belongs to another Workshop item: {0}. If that is an old one, take \"workshop_id\" out of mod.json.": "Diese mod.json gehört zu einem anderen Workshop-Eintrag: {0}. Ist das ein alter Eintrag, nimm \"workshop_id\" aus der mod.json heraus.",
   "The Steam library of the game was not found. Let Steam check the game files.": "Die Steam-Bibliothek des Spiels wurde nicht gefunden. Lass Steam die Spieldateien überprüfen.",
+  "Another upload is still running. Try again when it is done.": "Ein anderer Upload läuft noch. Versuche es noch einmal, wenn er fertig ist.",
   "The connection to Steam broke off. Look at your mods on the Workshop before you try again.": "Die Verbindung zu Steam ist abgebrochen. Sieh dir deine Mods im Workshop an, bevor du es noch einmal versuchst.",
   "Steam did not do this: {0}": "Steam hat das nicht ausgeführt: {0}",
   "Steam is not ready. Start Steam and sign in with an account that owns DataCenter Tycoon.": "Steam ist nicht bereit. Starte Steam und melde dich mit einem Konto an, das DataCenter Tycoon besitzt.",

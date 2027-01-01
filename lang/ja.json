@@ -494,6 +494,7 @@
   "The texts contain a character that Steam does not allow.": "Steam で使えない文字が含まれています。",
   "This mod.json belongs to another Workshop item: {0}. If that is an old one, take \"workshop_id\" out of mod.json.": "この mod.json は別のワークショップアイテムのものです: {0}。古いアイテムの場合は、mod.json から \"workshop_id\" を削除してください。",
   "The Steam library of the game was not found. Let Steam check the game files.": "ゲームの Steam ライブラリファイルが見つかりません。Steam でゲームファイルの整合性を確認してください。",
+  "Another upload is still running. Try again when it is done.": "別のアップロードがまだ実行中です。完了してから、もう一度お試しください。",
   "The connection to Steam broke off. Look at your mods on the Workshop before you try again.": "Steam との接続が切れました。もう一度試す前に、ワークショップで自分の MOD を確認してください。",
   "Steam did not do this: {0}": "Steam が実行できませんでした: {0}",
   "Steam is not ready. Start Steam and sign in with an account that owns DataCenter Tycoon.": "Steam の準備ができていません。Steam を起動し、DataCenter Tycoon を所有するアカウントでサインインしてください。",
